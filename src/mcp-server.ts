@@ -2137,7 +2137,8 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           "Create a flexible asset of a given type in an organization. traits maps field name_keys " +
           "(from list_flexible_asset_fields) to values: text for Text, Textbox (HTML allowed), Select " +
           "and Date (YYYY-MM-DD); a number for Number; true/false for Checkbox; an array of record IDs " +
-          "for Tag. Every required field must be set. Unknown keys are refused.",
+          "for Tag. A Text field takes at most 255 characters (max_length in list_flexible_asset_fields); " +
+          "put longer text in a Textbox field. Every required field must be set. Unknown keys are refused.",
         annotations: {
           title: "Create flexible asset",
           readOnlyHint: false,
@@ -2170,7 +2171,8 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           "Change fields of an existing flexible asset. Only the fields in traits change; every other " +
           "field keeps its current value (IT Glue replaces the whole trait set on update, so this tool " +
           "reads the current values and sends them back with your changes). Set a field to null to " +
-          "clear it. Values take the same forms as create_flexible_asset. Refused when the asset holds " +
+          "clear it. Values take the same forms and limits as create_flexible_asset (Text fields at most " +
+          "255 characters). Refused when the asset holds " +
           "a Password or Upload value that would have to be re-sent unchanged.",
         annotations: {
           title: "Update flexible asset",
