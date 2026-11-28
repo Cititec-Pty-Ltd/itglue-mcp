@@ -22,6 +22,15 @@ import { registerResourceHandlers } from "./resources.js";
 import { buildDocumentCard, DOCUMENT_CARD_META } from "./card.builder.js";
 import { applyUntrustedContentMarkers } from "./utils/untrusted-content.js";
 import { ITGlueRateLimitError, fetchWithRateLimitRetry, retryAfterSecondsOf } from "./rate-limit.js";
+import {
+  type FlexibleAssetField,
+  checkSuppliedTraits,
+  mergeTraitsForUpdate,
+  missingRequired,
+  redactTraits,
+  sortFields,
+  toField,
+} from "./utils/flexible-assets.js";
 
 
 // IT Glue region configuration
@@ -382,6 +391,22 @@ export function attributesNotApplied(
   return notApplied;
 }
 
+/** A flexible asset type's fields, in display order (one request; types rarely have 100+ fields). */
+async function flexibleAssetFields(client: ITGlueClient, typeId: number): Promise<FlexibleAssetField[]> {
+  const result = await client.request<Record<string, unknown>>(
+    `/flexible_asset_types/${typeId}/relationships/flexible_asset_fields`,
+    { page: { size: 1000, number: 1 } }
+  );
+  return sortFields(result.data.map(toField).filter((f): f is FlexibleAssetField => f !== null));
+}
+
+/** The fields of the type a raw flexible asset belongs to. */
+async function fieldsOfAsset(client: ITGlueClient, raw: JsonApiResource): Promise<FlexibleAssetField[]> {
+  const typeId = positiveInteger(raw.attributes?.["flexible-asset-type-id"]);
+  if (typeId === undefined) throw new Error(`Flexible asset ${raw.id} has no flexible asset type`);
+  return flexibleAssetFields(client, typeId);
+}
+
 /**
  * Record types that IT Glue accepts attachments on, as the plural path segment
  * used by `/:resource_type/:resource_id/relationships/attachments`.
@@ -567,6 +592,33 @@ export class ITGlueClient {
   async get<T>(path: string, params: Record<string, unknown> = {}): Promise<T> {
     const result = await this.request<T>(path, params);
     return result.data[0];
+  }
+
+  /**
+   * One resource exactly as IT Glue returns it, without converting attribute keys to camelCase.
+   * Flexible asset traits are keyed by each field's name-key (for example `wan-ip`); the camelCase
+   * conversion in request() would change those keys, and writes need the originals.
+   */
+  async getRaw(path: string): Promise<JsonApiResource> {
+    const url = `${this.baseUrl}${path}`;
+
+    const response = await this.send(url, {
+      method: "GET",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/vnd.api+json",
+        Accept: "application/vnd.api+json",
+      },
+    });
+
+    const json = (await response.json()) as JsonApiResponse;
+
+    if (json.errors && json.errors.length > 0) {
+      const errorMessages = json.errors.map((e) => e.detail || e.title).join(", ");
+      throw new Error(`IT Glue API error: ${errorMessages}`);
+    }
+
+    return Array.isArray(json.data) ? json.data[0] : json.data;
   }
 
   async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
@@ -2281,6 +2333,208 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           required: ["flexible_asset_type_id"],
         },
       },
+      {
+        name: "list_flexible_asset_fields",
+        description:
+          "List the fields of one flexible asset type: each field's name_key (the key to use in " +
+          "traits for create_flexible_asset and update_flexible_asset), kind (Text, Textbox, Number, " +
+          "Date, Checkbox, Select, Tag, Password, Upload, Header ...), whether it is required, the " +
+          "record type a Tag field links to, and its hint. Call this before writing a flexible asset.",
+        annotations: {
+          title: "List flexible asset fields",
+          readOnlyHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            flexible_asset_type_id: {
+              type: "number",
+              description: "The flexible asset type ID (from list_flexible_asset_types)",
+            },
+          },
+          required: ["flexible_asset_type_id"],
+        },
+      },
+      {
+        name: "get_flexible_asset",
+        description:
+          "Get one flexible asset by ID, with its traits keyed by each field's name_key (the same " +
+          "keys update_flexible_asset takes). Password field values are redacted.",
+        annotations: {
+          title: "Get flexible asset",
+          readOnlyHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "number",
+              description: "The flexible asset ID",
+            },
+          },
+          required: ["id"],
+        },
+      },
+      {
+        name: "create_flexible_asset",
+        description:
+          "Create a flexible asset of a given type in an organization. traits maps field name_keys " +
+          "(from list_flexible_asset_fields) to values: text for Text, Textbox (HTML allowed), Select " +
+          "and Date (YYYY-MM-DD); a number for Number; true/false for Checkbox; an array of record IDs " +
+          "for Tag. Every required field must be set. Unknown keys are refused.",
+        annotations: {
+          title: "Create flexible asset",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: {
+              type: "number",
+              description: "Organization ID to create the flexible asset in",
+            },
+            flexible_asset_type_id: {
+              type: "number",
+              description: "The flexible asset type ID (from list_flexible_asset_types)",
+            },
+            traits: {
+              type: "object",
+              description: "Field name_key to value, for example {\"name\": \"Main office\", \"isp\": \"Example ISP\"}",
+            },
+          },
+          required: ["organization_id", "flexible_asset_type_id", "traits"],
+        },
+      },
+      {
+        name: "update_flexible_asset",
+        description:
+          "Change fields of an existing flexible asset. Only the fields in traits change; every other " +
+          "field keeps its current value (IT Glue replaces the whole trait set on update, so this tool " +
+          "reads the current values and sends them back with your changes). Set a field to null to " +
+          "clear it. Values take the same forms as create_flexible_asset. Refused when the asset holds " +
+          "a Password or Upload value that would have to be re-sent unchanged.",
+        annotations: {
+          title: "Update flexible asset",
+          readOnlyHint: false,
+          // Overwrites or clears (null) existing field values.
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "number",
+              description: "The flexible asset ID to update",
+            },
+            traits: {
+              type: "object",
+              description: "Field name_key to new value (null clears the field)",
+            },
+          },
+          required: ["id", "traits"],
+        },
+      },
+      // Contacts, domains, configuration interfaces and expirations (read-only)
+      {
+        name: "search_contacts",
+        description:
+          "Search contacts (people) in IT Glue, usually within one organization. Returns name, title, " +
+          "contact type, location, important flag, notes, and every email and phone with its label.",
+        annotations: { title: "Search contacts", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            first_name: { type: "string", description: "Filter by first name (exact match)" },
+            last_name: { type: "string", description: "Filter by last name (exact match)" },
+            title: { type: "string", description: "Filter by job title (exact match)" },
+            primary_email: { type: "string", description: "Filter by primary email address" },
+            contact_type_id: { type: "number", description: "Filter by contact type ID" },
+            important: { type: "boolean", description: "Only contacts marked important (true) or not (false)" },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: {
+              type: "string",
+              description: "first_name, last_name, id, created_at or updated_at (prefix - for descending)",
+            },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "get_contact",
+        description: "Get one IT Glue contact by ID, with all emails, phones, location and notes.",
+        annotations: { title: "Get contact", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "number", description: "The contact ID" } },
+          required: ["id"],
+        },
+      },
+      {
+        name: "search_domains",
+        description:
+          "List domains in IT Glue, usually for one organization: domain name, registrar, expiry date " +
+          "(expires_on) and notes. IT Glue has no single-domain lookup; filter by organization instead.",
+        annotations: { title: "Search domains", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: { type: "string", description: "created_at or updated_at (prefix - for descending)" },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "list_configuration_interfaces",
+        description:
+          "List a configuration's network interfaces: name, IP address, MAC address, whether it is the " +
+          "primary interface, and notes. Use for a firewall's or server's per-interface addressing.",
+        annotations: { title: "List configuration interfaces", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            configuration_id: { type: "number", description: "The configuration ID" },
+            ip_address: { type: "string", description: "Only the interface with this IP address" },
+          },
+          required: ["configuration_id"],
+        },
+      },
+      {
+        name: "search_expirations",
+        description:
+          "List upcoming and past expirations in IT Glue (for example domains, configuration warranties " +
+          "and flexible asset dates): what expires, its organization, and the expiration date. Read-only; " +
+          "change a date on the record that owns it.",
+        annotations: { title: "Search expirations", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            resource_type_name: {
+              type: "string",
+              description: "Filter by the kind of record, as IT Glue names it (for example Domain)",
+            },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: {
+              type: "string",
+              description: "expiration_date, id, organization_id, created_at or updated_at (prefix - for descending)",
+            },
+          },
+          required: [],
+        },
+      },
       // User metrics
       {
         name: "search_user_metrics",
@@ -3593,6 +3847,167 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               text: JSON.stringify(result, null, 2),
             },
           ],
+        };
+      }
+
+      case "list_flexible_asset_fields": {
+        const typeId = positiveInteger(args?.flexible_asset_type_id);
+        if (typeId === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: flexible_asset_type_id must be a positive integer" }],
+            isError: true,
+          };
+        }
+        const fields = await flexibleAssetFields(client, typeId);
+        return {
+          content: [{ type: "text", text: JSON.stringify({ flexible_asset_type_id: typeId, fields }, null, 2) }],
+        };
+      }
+
+      case "get_flexible_asset": {
+        const id = positiveInteger(args?.id);
+        if (id === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: id must be a positive integer" }],
+            isError: true,
+          };
+        }
+        const raw = await client.getRaw(`/flexible_assets/${id}`);
+        const fields = await fieldsOfAsset(client, raw);
+        const { traits, ...rest } = raw.attributes ?? {};
+        const asset = {
+          ...deserializeResource({ ...raw, attributes: rest }),
+          traits: redactTraits(traits as Record<string, unknown> | undefined, fields),
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(asset, null, 2) }],
+        };
+      }
+
+      case "create_flexible_asset": {
+        const orgId = positiveInteger(args?.organization_id);
+        const typeId = positiveInteger(args?.flexible_asset_type_id);
+        if (orgId === undefined || typeId === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: organization_id and flexible_asset_type_id must be positive integers" }],
+            isError: true,
+          };
+        }
+        const fields = await flexibleAssetFields(client, typeId);
+        const checked = checkSuppliedTraits(args?.traits, fields);
+        if ("error" in checked) {
+          return { content: [{ type: "text", text: `Error: ${checked.error}` }], isError: true };
+        }
+        const missing = missingRequired(checked.traits, fields);
+        if (missing.length > 0) {
+          return {
+            content: [{ type: "text", text: `Error: required field(s) not set: ${missing.join(", ")}` }],
+            isError: true,
+          };
+        }
+        const created = await client.post<Record<string, unknown>>("/flexible_assets", {
+          data: {
+            type: "flexible-assets",
+            attributes: { organization_id: orgId, flexible_asset_type_id: typeId, traits: checked.traits },
+          },
+        });
+        const { traits: _createdTraits, ...summary } = created ?? {};
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ...summary, fields_set: Object.keys(checked.traits) }, null, 2) }],
+        };
+      }
+
+      case "update_flexible_asset": {
+        const id = positiveInteger(args?.id);
+        if (id === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: id must be a positive integer" }],
+            isError: true,
+          };
+        }
+        const raw = await client.getRaw(`/flexible_assets/${id}`);
+        const fields = await fieldsOfAsset(client, raw);
+        const checked = checkSuppliedTraits(args?.traits, fields);
+        if ("error" in checked) {
+          return { content: [{ type: "text", text: `Error: ${checked.error}` }], isError: true };
+        }
+        const merged = mergeTraitsForUpdate(
+          raw.attributes?.traits as Record<string, unknown> | undefined,
+          checked.traits,
+          fields
+        );
+        if ("error" in merged) {
+          return { content: [{ type: "text", text: `Error: ${merged.error}` }], isError: true };
+        }
+        const updated = await client.patch<Record<string, unknown>>(`/flexible_assets/${id}`, {
+          data: { type: "flexible-assets", attributes: { traits: merged.traits } },
+        });
+        const { traits: _updatedTraits, ...summary } = updated ?? {};
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) }],
+        };
+      }
+
+      case "search_contacts":
+      case "search_domains":
+      case "search_expirations": {
+        const filter: Record<string, unknown> = {};
+        const orgId = positiveInteger(args?.organization_id);
+        if (orgId !== undefined) filter.organizationId = orgId;
+        if (name === "search_contacts") {
+          for (const [arg, key] of [
+            ["first_name", "firstName"], ["last_name", "lastName"], ["title", "title"], ["primary_email", "primaryEmail"],
+          ] as const) {
+            if (typeof args?.[arg] === "string" && (args[arg] as string).trim() !== "") filter[key] = args[arg];
+          }
+          const typeId = positiveInteger(args?.contact_type_id);
+          if (typeId !== undefined) filter.contactTypeId = typeId;
+          if (typeof args?.important === "boolean") filter.important = args.important;
+        }
+        if (name === "search_expirations" && typeof args?.resource_type_name === "string" && args.resource_type_name.trim() !== "") {
+          filter.resourceTypeName = args.resource_type_name;
+        }
+        const path = name === "search_contacts" ? "/contacts" : name === "search_domains" ? "/domains" : "/expirations";
+        const params: Record<string, unknown> = {
+          page: { size: (args?.page_size as number) || 50, number: (args?.page_number as number) || 1 },
+        };
+        if (Object.keys(filter).length > 0) params.filter = filter;
+        if (typeof args?.sort === "string" && args.sort.trim() !== "") params.sort = args.sort;
+        const result = await client.request(path, params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+
+      case "get_contact": {
+        const id = positiveInteger(args?.id);
+        if (id === undefined) {
+          return { content: [{ type: "text", text: "Error: id must be a positive integer" }], isError: true };
+        }
+        const contact = await client.get(`/contacts/${id}`);
+        return {
+          content: [{ type: "text", text: JSON.stringify(contact, null, 2) }],
+        };
+      }
+
+      case "list_configuration_interfaces": {
+        const configurationId = positiveInteger(args?.configuration_id);
+        if (configurationId === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: configuration_id must be a positive integer" }],
+            isError: true,
+          };
+        }
+        const params: Record<string, unknown> = { page: { size: 1000, number: 1 } };
+        if (typeof args?.ip_address === "string" && args.ip_address.trim() !== "") {
+          params.filter = { ipAddress: args.ip_address };
+        }
+        const result = await client.request(
+          `/configurations/${configurationId}/relationships/configuration_interfaces`,
+          params
+        );
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
       }
 
