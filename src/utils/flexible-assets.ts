@@ -23,10 +23,19 @@ export interface FlexibleAssetField {
   hint: string | null;
   default_value: unknown;
   order: number | null;
+  /** Most characters the field takes (Text fields: 255), or null when IT Glue sets no limit we know of. */
+  max_length: number | null;
 }
 
 /** Field kinds whose stored value cannot be re-sent from what a read returns. */
 const NOT_RESENDABLE_KINDS = new Set(["password", "upload"]);
+
+/**
+ * The longest value IT Glue accepts in a Text field ("is too long (maximum is 255 characters)",
+ * HTTP 422). Checked before anything is sent, so a proposal that would fail is refused at once;
+ * longer text belongs in a Textbox field.
+ */
+export const TEXT_FIELD_MAX = 255;
 
 /** Field kinds that hold no value (layout only). */
 const VALUELESS_KINDS = new Set(["header"]);
@@ -50,6 +59,7 @@ export function toField(record: Record<string, unknown>): FlexibleAssetField | n
     hint: str(record.hint),
     default_value: record.defaultValue ?? null,
     order: Number.isFinite(order) ? order : null,
+    max_length: str(record.kind)?.toLowerCase() === "text" ? TEXT_FIELD_MAX : null,
   };
 }
 
@@ -130,6 +140,16 @@ export function checkSuppliedTraits(
   const headers = Object.keys(supplied).filter((k) => VALUELESS_KINDS.has(kindOf(byKey.get(k))));
   if (headers.length > 0) {
     return { error: `Header field(s) hold no value: ${headers.join(", ")}` };
+  }
+  const tooLong = Object.entries(supplied)
+    .filter(([k, v]) => kindOf(byKey.get(k)) === "text" && typeof v === "string" && [...v].length > TEXT_FIELD_MAX)
+    .map(([k, v]) => `${k} (${[...(v as string)].length})`);
+  if (tooLong.length > 0) {
+    return {
+      error:
+        `Text field(s) longer than IT Glue's ${TEXT_FIELD_MAX}-character limit: ${tooLong.join(", ")}. ` +
+        "Shorten them, or put long text in a Textbox field.",
+    };
   }
   return { traits: supplied };
 }
