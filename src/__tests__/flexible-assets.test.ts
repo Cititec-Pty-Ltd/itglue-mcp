@@ -35,6 +35,7 @@ function field(nameKey: string, kind: string, extra: Partial<FlexibleAssetField>
     tag_type: null,
     hint: null,
     default_value: null,
+    max_length: kind === "Text" ? 255 : null,
     order: null,
     ...extra,
   };
@@ -53,9 +54,19 @@ describe("flexible asset helpers", () => {
   it("reduces a deserialized field record and skips one without a name key", () => {
     expect(toField({ id: "7", name: "WAN IP", nameKey: "wan-ip", kind: "Text", required: true, order: 3 })).toEqual({
       id: "7", name: "WAN IP", name_key: "wan-ip", kind: "Text", required: true,
-      tag_type: null, hint: null, default_value: null, order: 3,
+      tag_type: null, hint: null, default_value: null, order: 3, max_length: 255,
     });
+    expect(toField({ id: "9", nameKey: "notes", kind: "Textbox" })?.max_length).toBeNull();
     expect(toField({ id: "8", name: "No key" })).toBeNull();
+  });
+
+  it("refuses a Text value over 255 characters, but not a long Textbox value", () => {
+    const fields = [...FIELDS];
+    expect(checkSuppliedTraits({ isp: "x".repeat(255) }, fields)).toEqual({ traits: { isp: "x".repeat(255) } });
+    expect(checkSuppliedTraits({ isp: "x".repeat(256), "wan-ip": "y".repeat(300) }, fields)).toEqual({
+      error: expect.stringContaining("isp (256), wan-ip (300)"),
+    });
+    expect(checkSuppliedTraits({ notes: "z".repeat(5000) }, fields)).toEqual({ traits: { notes: "z".repeat(5000) } });
   });
 
   it("turns a tag value read back into the ID array IT Glue takes on write", () => {
@@ -231,6 +242,25 @@ describe("flexible asset tools", () => {
         },
       },
     });
+  });
+
+  it("create_flexible_asset refuses a Text value over 255 characters without writing", async () => {
+    const client = await connect();
+    mockFetch.mockReturnValueOnce(respond(FIELD_RECORDS));
+    const result = await client.callTool({
+      name: "create_flexible_asset",
+      arguments: { organization_id: 10, flexible_asset_type_id: 77, traits: { name: "Main office", isp: "x".repeat(256) } },
+    });
+    expect(isError(result)).toBe(true);
+    expect(text(result)).toContain("255-character limit: isp (256)");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("list_flexible_asset_fields gives Text fields a max_length of 255", async () => {
+    const client = await connect();
+    mockFetch.mockReturnValueOnce(respond(FIELD_RECORDS));
+    const result = await client.callTool({ name: "list_flexible_asset_fields", arguments: { flexible_asset_type_id: 77 } });
+    expect(text(result)).toContain('"max_length": 255');
   });
 
   it("create_flexible_asset refuses a missing required field without writing", async () => {

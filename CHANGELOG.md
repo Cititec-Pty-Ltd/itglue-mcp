@@ -3,6 +3,11 @@
 ### Added
 
 - **`update_configuration`**: update chosen fields on a configuration with `PATCH /configurations/:id`. Only an allow-listed set of fields is sent (text fields, two dates as `YYYY-MM-DD`, and type, status, location, contact, manufacturer, model and operating-system IDs); the organization and archive state cannot be changed through it. The result names any supplied field that IT Glue returned unchanged.
+- **Flexible asset Text fields: the 255-character limit is known up front.** IT Glue refuses a
+  Text value over 255 characters with HTTP 422. `list_flexible_asset_fields` now gives Text
+  fields `max_length: 255`, the two write tools' descriptions state the limit, and
+  `create_flexible_asset` / `update_flexible_asset` refuse such a value before sending anything,
+  naming each field and its length. Textbox fields are not limited.
 - **Read tools for contacts, domains, configuration interfaces and expirations.**
   `search_contacts` and `get_contact` (emails and phones with labels), `search_domains`
   (registrar and expiry; IT Glue has no single-domain endpoint), `list_configuration_interfaces`
