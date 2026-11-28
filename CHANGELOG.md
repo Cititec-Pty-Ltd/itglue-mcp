@@ -2,6 +2,12 @@
 
 ### Added
 
+- **Read tools for contacts, domains, configuration interfaces and expirations.**
+  `search_contacts` and `get_contact` (emails and phones with labels), `search_domains`
+  (registrar and expiry; IT Glue has no single-domain endpoint), `list_configuration_interfaces`
+  (IP, MAC and primary per interface, optionally one IP) and `search_expirations` (by
+  organization and record type). All read-only and marked as untrusted content. IT Glue's
+  public API has no SSL certificate resource.
 - **Flexible asset write tools.** `list_flexible_asset_fields` lists a type's fields (name_key,
   kind, required, tag type, hint); `get_flexible_asset` reads one asset with its traits keyed by
   the real field name_keys (the camelCase conversion other tools apply would change them), with

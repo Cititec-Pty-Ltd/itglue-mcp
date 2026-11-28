@@ -2195,6 +2195,100 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           required: ["id", "traits"],
         },
       },
+      // Contacts, domains, configuration interfaces and expirations (read-only)
+      {
+        name: "search_contacts",
+        description:
+          "Search contacts (people) in IT Glue, usually within one organization. Returns name, title, " +
+          "contact type, location, important flag, notes, and every email and phone with its label.",
+        annotations: { title: "Search contacts", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            first_name: { type: "string", description: "Filter by first name (exact match)" },
+            last_name: { type: "string", description: "Filter by last name (exact match)" },
+            title: { type: "string", description: "Filter by job title (exact match)" },
+            primary_email: { type: "string", description: "Filter by primary email address" },
+            contact_type_id: { type: "number", description: "Filter by contact type ID" },
+            important: { type: "boolean", description: "Only contacts marked important (true) or not (false)" },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: {
+              type: "string",
+              description: "first_name, last_name, id, created_at or updated_at (prefix - for descending)",
+            },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "get_contact",
+        description: "Get one IT Glue contact by ID, with all emails, phones, location and notes.",
+        annotations: { title: "Get contact", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "number", description: "The contact ID" } },
+          required: ["id"],
+        },
+      },
+      {
+        name: "search_domains",
+        description:
+          "List domains in IT Glue, usually for one organization: domain name, registrar, expiry date " +
+          "(expires_on) and notes. IT Glue has no single-domain lookup; filter by organization instead.",
+        annotations: { title: "Search domains", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: { type: "string", description: "created_at or updated_at (prefix - for descending)" },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "list_configuration_interfaces",
+        description:
+          "List a configuration's network interfaces: name, IP address, MAC address, whether it is the " +
+          "primary interface, and notes. Use for a firewall's or server's per-interface addressing.",
+        annotations: { title: "List configuration interfaces", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            configuration_id: { type: "number", description: "The configuration ID" },
+            ip_address: { type: "string", description: "Only the interface with this IP address" },
+          },
+          required: ["configuration_id"],
+        },
+      },
+      {
+        name: "search_expirations",
+        description:
+          "List upcoming and past expirations in IT Glue (for example domains, configuration warranties " +
+          "and flexible asset dates): what expires, its organization, and the expiration date. Read-only; " +
+          "change a date on the record that owns it.",
+        annotations: { title: "Search expirations", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Filter by organization ID" },
+            resource_type_name: {
+              type: "string",
+              description: "Filter by the kind of record, as IT Glue names it (for example Domain)",
+            },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
+            sort: {
+              type: "string",
+              description: "expiration_date, id, organization_id, created_at or updated_at (prefix - for descending)",
+            },
+          },
+          required: [],
+        },
+      },
       // User metrics
       {
         name: "search_user_metrics",
@@ -3554,6 +3648,69 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const { traits: _updatedTraits, ...summary } = updated ?? {};
         return {
           content: [{ type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) }],
+        };
+      }
+
+      case "search_contacts":
+      case "search_domains":
+      case "search_expirations": {
+        const filter: Record<string, unknown> = {};
+        const orgId = positiveInteger(args?.organization_id);
+        if (orgId !== undefined) filter.organizationId = orgId;
+        if (name === "search_contacts") {
+          for (const [arg, key] of [
+            ["first_name", "firstName"], ["last_name", "lastName"], ["title", "title"], ["primary_email", "primaryEmail"],
+          ] as const) {
+            if (typeof args?.[arg] === "string" && (args[arg] as string).trim() !== "") filter[key] = args[arg];
+          }
+          const typeId = positiveInteger(args?.contact_type_id);
+          if (typeId !== undefined) filter.contactTypeId = typeId;
+          if (typeof args?.important === "boolean") filter.important = args.important;
+        }
+        if (name === "search_expirations" && typeof args?.resource_type_name === "string" && args.resource_type_name.trim() !== "") {
+          filter.resourceTypeName = args.resource_type_name;
+        }
+        const path = name === "search_contacts" ? "/contacts" : name === "search_domains" ? "/domains" : "/expirations";
+        const params: Record<string, unknown> = {
+          page: { size: (args?.page_size as number) || 50, number: (args?.page_number as number) || 1 },
+        };
+        if (Object.keys(filter).length > 0) params.filter = filter;
+        if (typeof args?.sort === "string" && args.sort.trim() !== "") params.sort = args.sort;
+        const result = await client.request(path, params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+
+      case "get_contact": {
+        const id = positiveInteger(args?.id);
+        if (id === undefined) {
+          return { content: [{ type: "text", text: "Error: id must be a positive integer" }], isError: true };
+        }
+        const contact = await client.get(`/contacts/${id}`);
+        return {
+          content: [{ type: "text", text: JSON.stringify(contact, null, 2) }],
+        };
+      }
+
+      case "list_configuration_interfaces": {
+        const configurationId = positiveInteger(args?.configuration_id);
+        if (configurationId === undefined) {
+          return {
+            content: [{ type: "text", text: "Error: configuration_id must be a positive integer" }],
+            isError: true,
+          };
+        }
+        const params: Record<string, unknown> = { page: { size: 1000, number: 1 } };
+        if (typeof args?.ip_address === "string" && args.ip_address.trim() !== "") {
+          params.filter = { ipAddress: args.ip_address };
+        }
+        const result = await client.request(
+          `/configurations/${configurationId}/relationships/configuration_interfaces`,
+          params
+        );
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
       }
 

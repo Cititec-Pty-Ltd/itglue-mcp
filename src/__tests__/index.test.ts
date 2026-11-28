@@ -371,6 +371,11 @@ describe("Tool Definitions", () => {
     { name: "get_flexible_asset", requiredFields: ["id"], properties: ["id"] },
     { name: "create_flexible_asset", requiredFields: ["organization_id", "flexible_asset_type_id", "traits"], properties: ["organization_id", "flexible_asset_type_id", "traits"] },
     { name: "update_flexible_asset", requiredFields: ["id", "traits"], properties: ["id", "traits"] },
+    { name: "search_contacts", requiredFields: [] as string[], properties: ["organization_id", "first_name", "last_name", "title", "primary_email", "contact_type_id", "important", "page_size", "page_number", "sort"] },
+    { name: "get_contact", requiredFields: ["id"], properties: ["id"] },
+    { name: "search_domains", requiredFields: [] as string[], properties: ["organization_id", "page_size", "page_number", "sort"] },
+    { name: "list_configuration_interfaces", requiredFields: ["configuration_id"], properties: ["configuration_id", "ip_address"] },
+    { name: "search_expirations", requiredFields: [] as string[], properties: ["organization_id", "resource_type_name", "page_size", "page_number", "sort"] },
     { name: "search_user_metrics", requiredFields: [] as string[], properties: ["user_id", "organization_id", "resource_type", "start_date", "end_date", "sort", "page_size", "page_number"] },
     { name: "itglue_health_check", requiredFields: [] as string[], properties: [] as string[] },
   ];
@@ -387,7 +392,7 @@ describe("Tool Definitions", () => {
   });
 
   it("should have 31 tools total", () => {
-    expect(tools.length).toBe(35);
+    expect(tools.length).toBe(40);
   });
 });
 
@@ -1122,7 +1127,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(35);
+    expect(tools.length).toBe(40);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1683,7 +1688,7 @@ describe("Locations tools (round-trip)", () => {
   it("exposes 31 tools total", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(35);
+    expect(tools.length).toBe(40);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {
