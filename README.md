@@ -166,6 +166,16 @@ If you do need the JWT fallback, provide it in whichever way matches your deploy
 - **create_flexible_asset** - Create a flexible asset; checks every key against the type's fields and that required fields are set
 - **update_flexible_asset** - Change only the fields given. IT Glue replaces the whole trait set on update, so the tool reads the current values and sends them back with the changes (tag fields as ID arrays). Refused when a Password or Upload value would have to be re-sent unchanged
 
+### Contacts, Domains, Interfaces and Expirations
+
+- **search_contacts** - Search contacts (people), with every email and phone and its label
+- **get_contact** - One contact by ID
+- **search_domains** - Domains with registrar and expiry date (IT Glue has no single-domain lookup)
+- **list_configuration_interfaces** - A configuration's interfaces: name, IP, MAC, primary, notes
+- **search_expirations** - Expiry dates across records (for example domains), by organization and record type
+
+IT Glue's public API does not expose SSL certificates, so there is no SSL certificate tool.
+
 ### User Metrics
 
 - **search_user_metrics** - Search user activity metrics: per-user, per-organization, per-resource-type counts of `created` / `viewed` / `edited` / `deleted` actions, bucketed by date. Filter by `user_id`, `organization_id`, `resource_type`, and a `start_date` / `end_date` range; sort by `id`, `created`, `viewed`, `edited`, `deleted`, or `date` (prefix `-` for descending).

@@ -145,6 +145,14 @@ export const UNTRUSTED_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   // Flexible asset reads (see search_flexible_assets above).
   "get_flexible_asset",
   "list_flexible_asset_fields",
+
+  // Contacts, domains and configuration interfaces carry free-text notes;
+  // expirations carry the free-text name and description of what expires.
+  "search_contacts",
+  "get_contact",
+  "search_domains",
+  "list_configuration_interfaces",
+  "search_expirations",
 ]);
 
 /** Whether markers should be applied, per `ITGLUE_UNTRUSTED_MARKERS`. Defaults to on. */

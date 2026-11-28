@@ -3,6 +3,12 @@
 ### Added
 
 - **`update_configuration`**: update chosen fields on a configuration with `PATCH /configurations/:id`. Only an allow-listed set of fields is sent (text fields, two dates as `YYYY-MM-DD`, and type, status, location, contact, manufacturer, model and operating-system IDs); the organization and archive state cannot be changed through it. The result names any supplied field that IT Glue returned unchanged.
+- **Read tools for contacts, domains, configuration interfaces and expirations.**
+  `search_contacts` and `get_contact` (emails and phones with labels), `search_domains`
+  (registrar and expiry; IT Glue has no single-domain endpoint), `list_configuration_interfaces`
+  (IP, MAC and primary per interface, optionally one IP) and `search_expirations` (by
+  organization and record type). All read-only and marked as untrusted content. IT Glue's
+  public API has no SSL certificate resource.
 - **Flexible asset write tools.** `list_flexible_asset_fields` lists a type's fields (name_key,
   kind, required, tag type, hint); `get_flexible_asset` reads one asset with its traits keyed by
   the real field name_keys (the camelCase conversion other tools apply would change them), with
