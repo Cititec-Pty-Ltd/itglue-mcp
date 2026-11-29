@@ -71,6 +71,8 @@ const WRITE_TOOLS = [
   "archive_configuration",
   "unarchive_configuration",
   "update_configuration",
+  "archive_password",
+  "unarchive_password",
   "create_flexible_asset",
   "update_flexible_asset",
 ];
@@ -94,10 +96,10 @@ describe("write tool annotations", () => {
     const { tools } = await (await connect()).listTools();
     const destructive = (n: string) => tools.find((t) => t.name === n)?.annotations?.destructiveHint;
     for (const n of ["delete_document", "delete_document_section", "archive_document",
-      "archive_configuration", "update_document_section", "update_configuration"]) {
+      "archive_configuration", "archive_password", "update_document_section", "update_configuration"]) {
       expect(destructive(n), n).toBe(true);
     }
-    for (const n of ["unarchive_document", "unarchive_configuration", "create_document",
+    for (const n of ["unarchive_document", "unarchive_configuration", "unarchive_password", "create_document",
       "create_document_section", "create_attachment", "publish_document"]) {
       expect(destructive(n), n).toBe(false);
     }

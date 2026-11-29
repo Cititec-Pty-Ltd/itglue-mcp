@@ -137,6 +137,8 @@ export const UNTRUSTED_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   "unarchive_document",
   "archive_configuration",
   "unarchive_configuration",
+  "archive_password",
+  "unarchive_password",
   "update_configuration",
   "create_attachment",
   "create_flexible_asset",

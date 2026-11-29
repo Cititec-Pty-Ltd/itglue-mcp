@@ -2234,6 +2234,56 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
         },
       },
       {
+        name: "archive_password",
+        description:
+          "⚠ HIGH-IMPACT. Archives an IT Glue password entry (soft delete — hides it from normal " +
+          "views but keeps it recoverable). Use unarchive_password to restore. Use it to retire an " +
+          "out-of-date or duplicate entry. Passwords created by an integration or sync (for example " +
+          "an n8n workflow) may be re-created by the next run, so stop or change the source first. " +
+          "The password value is never returned. Confirm with the user before invoking.",
+        annotations: {
+          title: "Archive password (reversible)",
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            password_id: {
+              type: "number",
+              description: "The password entry ID to archive (from search_passwords)",
+            },
+          },
+          required: ["password_id"],
+        },
+      },
+      {
+        name: "unarchive_password",
+        description:
+          "⚠ HIGH-IMPACT. Restores a previously archived IT Glue password entry so it appears in " +
+          "normal views again, visible to everyone with access to the organization's passwords. " +
+          "The password value is never returned. Confirm with the user before invoking.",
+        annotations: {
+          title: "Unarchive password (reversible)",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            password_id: {
+              type: "number",
+              description: "The password entry ID to unarchive",
+            },
+          },
+          required: ["password_id"],
+        },
+      },
+      {
         name: "update_configuration",
         description:
           "Update fields on an IT Glue configuration (device/asset). Only the fields you supply are " +
@@ -3784,6 +3834,35 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         });
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+
+      case "archive_password":
+      case "unarchive_password": {
+        if (!args?.password_id) {
+          return {
+            content: [{ type: "text", text: "Error: password_id is required" }],
+            isError: true,
+          };
+        }
+        // Same PATCH-the-archived-attribute shape as configurations. IT Glue echoes the
+        // record back, and a password record can carry its secret: ask for it to be left
+        // out (show_password=false) and strip it regardless, so archiving never puts a
+        // password value into the conversation.
+        const archPwIds = pathIds(args, ["password_id"] as const);
+        if ("bad" in archPwIds) return badIdError(archPwIds.bad);
+        const archivePw = name === "archive_password";
+        const pwResult = await client.patch<Record<string, unknown>>(
+          `/passwords/${archPwIds.ids.password_id}?show_password=false`,
+          { data: { type: "passwords", attributes: { archived: archivePw } } }
+        );
+        const [safePw] = stripPasswordValues([pwResult]) as Record<string, unknown>[];
+        const pwNote =
+          safePw && typeof safePw === "object" && "archived" in safePw && safePw.archived !== archivePw
+            ? `Note: IT Glue accepted the request but the entry's archived state is ${String(safePw.archived)}.\n\n`
+            : "";
+        return {
+          content: [{ type: "text", text: pwNote + JSON.stringify(safePw, null, 2) }],
         };
       }
 
