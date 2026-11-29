@@ -10,6 +10,9 @@
  *    of record IDs, so a value read back has to be converted before it can be re-sent.
  * 3. Password and Upload fields cannot be re-sent safely from what a read returns, so an update
  *    that would have to carry one of them unchanged is refused instead of risking the value.
+ * 4. A Select value must be one of the field's options, and an update re-sends every stored value:
+ *    a stored value that is no longer an option (after an option is renamed in IT Glue) makes IT
+ *    Glue refuse the whole update, so such fields must be set in the same update.
  */
 
 /** A flexible asset type's field, as list_flexible_asset_fields returns it. */
@@ -25,6 +28,8 @@ export interface FlexibleAssetField {
   order: number | null;
   /** Most characters the field takes (Text fields: 255), or null when IT Glue sets no limit we know of. */
   max_length: number | null;
+  /** A Select field's options (its default_value, one per line), or null for other kinds. */
+  options: string[] | null;
 }
 
 /** Field kinds whose stored value cannot be re-sent from what a read returns. */
@@ -60,7 +65,38 @@ export function toField(record: Record<string, unknown>): FlexibleAssetField | n
     default_value: record.defaultValue ?? null,
     order: Number.isFinite(order) ? order : null,
     max_length: str(record.kind)?.toLowerCase() === "text" ? TEXT_FIELD_MAX : null,
+    options: str(record.kind)?.toLowerCase() === "select" ? selectOptions(record.defaultValue) : null,
   };
+}
+
+/**
+ * A Select field's options. IT Glue keeps them in the field's default_value, one per line; an
+ * empty list means the options are not known, and values are then not checked.
+ */
+function selectOptions(defaultValue: unknown): string[] {
+  if (typeof defaultValue !== "string") return [];
+  return defaultValue.split(/\r?\n/).map((o) => o.trim()).filter(Boolean);
+}
+
+/** A value that is not one of a Select field's known options (always false when none are known). */
+function notAnOption(field: FlexibleAssetField | undefined, value: unknown): boolean {
+  const options = field?.options;
+  if (!options || options.length === 0 || isEmptyTrait(value)) return false;
+  return typeof value !== "string" || !options.includes(value);
+}
+
+/**
+ * Select fields whose STORED value is no longer one of the field's options (for example after an
+ * option was renamed in IT Glue). IT Glue refuses an update that re-sends such a value (422 "is not
+ * a valid option"), and an update re-sends every field, so these must be set in the same update.
+ */
+export function staleSelectValues(
+  traits: Record<string, unknown> | undefined,
+  fields: FlexibleAssetField[]
+): Array<{ field: string; value: unknown; options: string[] }> {
+  return fields
+    .filter((f) => notAnOption(f, traits?.[f.name_key]))
+    .map((f) => ({ field: f.name_key, value: traits?.[f.name_key], options: f.options as string[] }));
 }
 
 /** Fields in display order. */
@@ -151,6 +187,16 @@ export function checkSuppliedTraits(
         "Shorten them, or put long text in a Textbox field.",
     };
   }
+  const badOptions = Object.entries(supplied).filter(([k, v]) => notAnOption(byKey.get(k), v));
+  if (badOptions.length > 0) {
+    return {
+      error:
+        "Not an option of the field: " +
+        badOptions
+          .map(([k, v]) => `${k} = ${JSON.stringify(v)} (options: ${(byKey.get(k)?.options ?? []).join(" | ")})`)
+          .join("; "),
+    };
+  }
   return { traits: supplied };
 }
 
@@ -196,6 +242,18 @@ export function mergeTraitsForUpdate(
         `This asset has a value in ${blocked.join(", ")}. IT Glue replaces every field on update, and ` +
         "that value cannot be re-sent safely, so it would be lost. Make this change in IT Glue instead, " +
         "or include those fields in traits.",
+    };
+  }
+  const stale = staleSelectValues(current, fields).filter(
+    (s) => !Object.prototype.hasOwnProperty.call(updates, s.field)
+  );
+  if (stale.length > 0) {
+    return {
+      error:
+        "This asset holds a value that is no longer an option of its field, and IT Glue refuses an " +
+        "update that sends it back: " +
+        stale.map((s) => `${s.field} = ${JSON.stringify(s.value)} (options: ${s.options.join(" | ")})`).join("; ") +
+        ". Include those fields in traits with a valid option (or null to clear them).",
     };
   }
   return { traits: merged };
