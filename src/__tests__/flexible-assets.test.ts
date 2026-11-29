@@ -20,6 +20,7 @@ import {
   mergeTraitsForUpdate,
   missingRequired,
   redactTraits,
+  staleSelectValues,
   toField,
   toWritableValue,
   type FlexibleAssetField,
@@ -36,6 +37,7 @@ function field(nameKey: string, kind: string, extra: Partial<FlexibleAssetField>
     hint: null,
     default_value: null,
     max_length: kind === "Text" ? 255 : null,
+    options: kind === "Select" ? [] : null,
     order: null,
     ...extra,
   };
@@ -54,8 +56,10 @@ describe("flexible asset helpers", () => {
   it("reduces a deserialized field record and skips one without a name key", () => {
     expect(toField({ id: "7", name: "WAN IP", nameKey: "wan-ip", kind: "Text", required: true, order: 3 })).toEqual({
       id: "7", name: "WAN IP", name_key: "wan-ip", kind: "Text", required: true,
-      tag_type: null, hint: null, default_value: null, order: 3, max_length: 255,
+      tag_type: null, hint: null, default_value: null, order: 3, max_length: 255, options: null,
     });
+    expect(toField({ id: "6", nameKey: "provider", kind: "Select", defaultValue: "Example ISP\r\n Other ISP \n\n" })?.options)
+      .toEqual(["Example ISP", "Other ISP"]);
     expect(toField({ id: "9", nameKey: "notes", kind: "Textbox" })?.max_length).toBeNull();
     expect(toField({ id: "8", name: "No key" })).toBeNull();
   });
@@ -116,6 +120,31 @@ describe("flexible asset helpers", () => {
     });
   });
 
+  it("refuses a Select value that is not an option, and skips the check when options are unknown", () => {
+    const provider = field("provider", "Select", { options: ["Example ISP", "Other ISP"] });
+    const fields = [...FIELDS, provider, field("unknown-select", "Select")];
+    expect(checkSuppliedTraits({ provider: "Other ISP" }, fields)).toEqual({ traits: { provider: "Other ISP" } });
+    expect(checkSuppliedTraits({ provider: "Exmaple ISP" }, fields)).toEqual({
+      error: expect.stringContaining('provider = "Exmaple ISP" (options: Example ISP | Other ISP)'),
+    });
+    expect(checkSuppliedTraits({ "unknown-select": "anything" }, fields)).toEqual({ traits: { "unknown-select": "anything" } });
+  });
+
+  it("finds stored Select values that are no longer options, and an update must set them", () => {
+    const fields = [...FIELDS, field("provider", "Select", { options: ["Example ISP", "Other ISP"] })];
+    const current = { name: "Main office", provider: "Exmaple ISP" };
+    expect(staleSelectValues(current, fields)).toEqual([
+      { field: "provider", value: "Exmaple ISP", options: ["Example ISP", "Other ISP"] },
+    ]);
+    expect(mergeTraitsForUpdate(current, { isp: "x" }, fields)).toEqual({
+      error: expect.stringContaining('provider = "Exmaple ISP"'),
+    });
+    expect(mergeTraitsForUpdate(current, { isp: "x", provider: "Example ISP" }, fields)).toEqual({
+      traits: { name: "Main office", isp: "x", provider: "Example ISP" },
+    });
+    expect(mergeTraitsForUpdate(current, { provider: null }, fields)).toEqual({ traits: { name: "Main office" } });
+  });
+
   it("redacts Password values only", () => {
     const fields = [...FIELDS, field("admin-password", "Password")];
     expect(redactTraits({ isp: "Example ISP", "admin-password": "secret" }, fields)).toEqual({
@@ -143,8 +172,9 @@ const FIELD_RECORDS = {
     { id: "3", type: "flexible-asset-fields", attributes: { name: "WAN IP", "name-key": "wan-ip", kind: "Text", required: false, order: 3 } },
     { id: "4", type: "flexible-asset-fields", attributes: { name: "Devices", "name-key": "devices", kind: "Tag", "tag-type": "Configurations", required: false, order: 4 } },
     { id: "5", type: "flexible-asset-fields", attributes: { name: "Admin password", "name-key": "admin-password", kind: "Password", required: false, order: 5 } },
+    { id: "6", type: "flexible-asset-fields", attributes: { name: "Provider", "name-key": "provider", kind: "Select", required: false, order: 6, "default-value": "Example ISP\nOther ISP" } },
   ],
-  meta: { "current-page": 1, "next-page": null, "prev-page": null, "total-pages": 1, "total-count": 5 },
+  meta: { "current-page": 1, "next-page": null, "prev-page": null, "total-pages": 1, "total-count": 6 },
 };
 
 function asset(traits: Record<string, unknown>) {
@@ -313,6 +343,48 @@ describe("flexible asset tools", () => {
     expect(text(result)).toContain("admin-password (Password)");
     expect(text(result)).not.toContain("secret");
     expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("get_flexible_asset lists stored Select values that are no longer options", async () => {
+    const client = await connect();
+    mockFetch
+      .mockReturnValueOnce(respond(asset({ name: "Main office", provider: "Exmaple ISP" })))
+      .mockReturnValueOnce(respond(FIELD_RECORDS));
+    const out = text(await client.callTool({ name: "get_flexible_asset", arguments: { id: 900 } }));
+    expect(out).toContain('"stale_select_values"');
+    expect(out).toContain('"value": "Exmaple ISP"');
+  });
+
+  it("update_flexible_asset refuses a stale Select value before writing, and sends it when set", async () => {
+    const client = await connect();
+    mockFetch
+      .mockReturnValueOnce(respond(asset({ name: "Main office", provider: "Exmaple ISP" })))
+      .mockReturnValueOnce(respond(FIELD_RECORDS));
+    const refused = await client.callTool({ name: "update_flexible_asset", arguments: { id: 900, traits: { isp: "x" } } });
+    expect(isError(refused)).toBe(true);
+    expect(text(refused)).toContain('provider = "Exmaple ISP" (options: Example ISP | Other ISP)');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    mockFetch.mockReset();
+    mockFetch
+      .mockReturnValueOnce(respond(asset({ name: "Main office", provider: "Exmaple ISP" })))
+      .mockReturnValueOnce(respond(FIELD_RECORDS))
+      .mockReturnValueOnce(respond(asset({})));
+    const ok = await client.callTool({
+      name: "update_flexible_asset",
+      arguments: { id: 900, traits: { isp: "x", provider: "Example ISP" } },
+    });
+    expect(isError(ok)).toBe(false);
+    expect((call(2).body as { data: { attributes: { traits: Record<string, unknown> } } }).data.attributes.traits)
+      .toEqual({ name: "Main office", isp: "x", provider: "Example ISP" });
+  });
+
+  it("list_flexible_asset_fields gives Select fields their options", async () => {
+    const client = await connect();
+    mockFetch.mockReturnValueOnce(respond(FIELD_RECORDS));
+    const out = text(await client.callTool({ name: "list_flexible_asset_fields", arguments: { flexible_asset_type_id: 77 } }));
+    expect(out).toContain('"options": [');
+    expect(out).toContain('"Other ISP"');
   });
 
   it("update_flexible_asset refuses an unknown key, before writing", async () => {
