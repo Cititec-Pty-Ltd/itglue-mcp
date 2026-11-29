@@ -148,6 +148,8 @@ export const UNTRUSTED_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   // Flexible asset reads (see search_flexible_assets above).
   "get_flexible_asset",
   "list_flexible_asset_fields",
+  "get_flexible_asset_type",
+  "get_flexible_asset_field",
 
   // Contacts, domains and configuration interfaces carry free-text notes;
   // expirations carry the free-text name and description of what expires.

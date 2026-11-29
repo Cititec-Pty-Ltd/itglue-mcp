@@ -69,6 +69,36 @@ export function toField(record: Record<string, unknown>): FlexibleAssetField | n
   };
 }
 
+/** One field read on its own (get_flexible_asset_field): the list shape plus what a single read adds. */
+export interface FlexibleAssetFieldDetail extends FlexibleAssetField {
+  flexible_asset_type_id: number | null;
+  show_in_list: boolean;
+  use_for_title: boolean;
+  /** Whether the field's date feeds IT Glue's expirations. */
+  expiration: boolean;
+  /** Decimal places of a Number or Percent field, or null. */
+  decimals: number | null;
+}
+
+/** One field record (deserialized) with every attribute get_flexible_asset_field returns. */
+export function toFieldDetail(record: Record<string, unknown>): FlexibleAssetFieldDetail | null {
+  const base = toField(record);
+  if (!base) return null;
+  const num = (v: unknown) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    ...base,
+    flexible_asset_type_id: num(record.flexibleAssetTypeId),
+    show_in_list: record.showInList === true,
+    use_for_title: record.useForTitle === true,
+    expiration: record.expiration === true,
+    decimals: num(record.decimals),
+  };
+}
+
 /**
  * A Select field's options. IT Glue keeps them in the field's default_value, one per line; an
  * empty list means the options are not known, and values are then not checked.

@@ -31,6 +31,7 @@ import {
   sortFields,
   staleSelectValues,
   toField,
+  toFieldDetail,
 } from "./utils/flexible-assets.js";
 
 
@@ -620,6 +621,40 @@ export class ITGlueClient {
     }
 
     return Array.isArray(json.data) ? json.data[0] : json.data;
+  }
+
+  /**
+   * One resource plus the JSON:API `included` records, both deserialized, for a read that asks
+   * IT Glue to side-load related records (`include=...`). `included` is undefined when the
+   * response has no `included` member (the include was not honoured).
+   */
+  async getWithIncluded(
+    path: string,
+    params: Record<string, unknown> = {}
+  ): Promise<{ data: Record<string, unknown>; included: Record<string, unknown>[] | undefined }> {
+    const url = `${this.baseUrl}${path}${this.buildQueryString(params)}`;
+
+    const response = await this.send(url, {
+      method: "GET",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/vnd.api+json",
+        Accept: "application/vnd.api+json",
+      },
+    });
+
+    const json = (await response.json()) as JsonApiResponse;
+
+    if (json.errors && json.errors.length > 0) {
+      const errorMessages = json.errors.map((e) => e.detail || e.title).join(", ");
+      throw new Error(`IT Glue API error: ${errorMessages}`);
+    }
+
+    const resource = Array.isArray(json.data) ? json.data[0] : json.data;
+    return {
+      data: deserializeResource(resource),
+      included: Array.isArray(json.included) ? json.included.map(deserializeResource) : undefined,
+    };
   }
 
   async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
@@ -2437,6 +2472,51 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
         },
       },
       {
+        name: "get_flexible_asset_type",
+        description:
+          "Get one flexible asset type by ID: its name, description, icon, whether it is enabled " +
+          "and shown in the menu, and its fields in display order (name_key, kind, required, " +
+          "tag_type, hint, Select options, Text max_length). Use list_flexible_asset_types to find the ID.",
+        annotations: {
+          title: "Get flexible asset type",
+          readOnlyHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "number",
+              description: "The flexible asset type ID (from list_flexible_asset_types)",
+            },
+          },
+          required: ["id"],
+        },
+      },
+      {
+        name: "get_flexible_asset_field",
+        description:
+          "Get one flexible asset field by ID: name, name_key (the key used in traits), kind, " +
+          "required, tag_type, hint, default_value, Select options, Text max_length, the type it " +
+          "belongs to, and whether it shows in lists, feeds the title or tracks an expiration. " +
+          "Field IDs come from list_flexible_asset_fields or get_flexible_asset_type.",
+        annotations: {
+          title: "Get flexible asset field",
+          readOnlyHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "number",
+              description: "The flexible asset field ID",
+            },
+          },
+          required: ["id"],
+        },
+      },
+      {
         name: "get_flexible_asset",
         description:
           "Get one flexible asset by ID, with its traits keyed by each field's name_key (the same " +
@@ -4000,6 +4080,56 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const fields = await flexibleAssetFields(client, typeId);
         return {
           content: [{ type: "text", text: JSON.stringify({ flexible_asset_type_id: typeId, fields }, null, 2) }],
+        };
+      }
+
+      case "get_flexible_asset_type": {
+        const faTypeIds = pathIds(args, ["id"] as const);
+        if ("bad" in faTypeIds) return badIdError(faTypeIds.bad);
+        const faTypeId = faTypeIds.ids.id;
+        const { data: faType, included } = await client.getWithIncluded(`/flexible_asset_types/${faTypeId}`, {
+          include: "flexible_asset_fields",
+        });
+        let faFields = sortFields(
+          (included ?? [])
+            .filter((r) => r.type === "flexible-asset-fields")
+            .map(toField)
+            .filter((f): f is FlexibleAssetField => f !== null)
+        );
+        // Every type has at least one field, so none side-loaded means the include was not
+        // honoured: read them from the type's field list instead.
+        if (faFields.length === 0) faFields = await flexibleAssetFields(client, faTypeId);
+        const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+        const bool = (v: unknown) => (typeof v === "boolean" ? v : null);
+        const summary = {
+          id: String(faType.id),
+          name: str(faType.name),
+          description: str(faType.description),
+          icon: str(faType.icon),
+          enabled: bool(faType.enabled),
+          show_in_menu: bool(faType.showInMenu),
+          created_at: str(faType.createdAt),
+          updated_at: str(faType.updatedAt),
+          fields: faFields,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
+        };
+      }
+
+      case "get_flexible_asset_field": {
+        const faFieldIds = pathIds(args, ["id"] as const);
+        if ("bad" in faFieldIds) return badIdError(faFieldIds.bad);
+        const record = await client.get<Record<string, unknown>>(`/flexible_asset_fields/${faFieldIds.ids.id}`);
+        const detail = record ? toFieldDetail(record) : null;
+        if (!detail) {
+          return {
+            content: [{ type: "text", text: `Error: flexible asset field ${faFieldIds.ids.id} has no name_key in the response` }],
+            isError: true,
+          };
+        }
+        return {
+          content: [{ type: "text", text: JSON.stringify(detail, null, 2) }],
         };
       }
 

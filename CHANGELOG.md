@@ -2,6 +2,7 @@
 
 ### Added
 
+- **`get_flexible_asset_type`** and **`get_flexible_asset_field`**: read one flexible asset type (`GET /flexible_asset_types/:id?include=flexible_asset_fields`, with its fields in display order; falls back to the type's field list if IT Glue does not side-load them) or one field (`GET /flexible_asset_fields/:id`, with Select options, Text max_length, type ID, show-in-list, use-for-title, expiration and decimals). Both are read-only and their results carry the untrusted-content markers, since names, descriptions and hints are free text.
 - **`update_configuration`**: update chosen fields on a configuration with `PATCH /configurations/:id`. Only an allow-listed set of fields is sent (text fields, two dates as `YYYY-MM-DD`, and type, status, location, contact, manufacturer, model and operating-system IDs); the organization and archive state cannot be changed through it. The result names any supplied field that IT Glue returned unchanged.
 - **Flexible asset Select fields: options are checked.** `list_flexible_asset_fields` gives
   Select fields their `options`. `create_flexible_asset` / `update_flexible_asset` refuse a value
