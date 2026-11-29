@@ -348,6 +348,7 @@ describe("Tool Definitions", () => {
     { name: "update_location", requiredFields: ["organization_id", "id"], properties: ["organization_id", "id", "name", "country_id", "region_id", "address_1", "address_2", "city", "postal_code", "phone", "fax", "notes", "primary"] },
     { name: "search_passwords", requiredFields: [] as string[], properties: ["organization_id", "name", "password_category_id", "url", "username", "page_size", "page_number", "sort"] },
     { name: "get_password", requiredFields: ["id"], properties: ["id", "show_password"] },
+    { name: "get_password_metadata", requiredFields: ["id"], properties: ["id"] },
     { name: "search_documents", requiredFields: ["organization_id"] as string[], properties: ["organization_id", "name", "page_size", "page_number", "sort"] },
     { name: "get_document", requiredFields: ["id"], properties: ["organization_id", "id"] },
     { name: "list_document_folders", requiredFields: ["organization_id"], properties: ["organization_id", "name", "page_size", "page_number"] },
@@ -394,7 +395,7 @@ describe("Tool Definitions", () => {
   });
 
   it("should have 31 tools total", () => {
-    expect(tools.length).toBe(42);
+    expect(tools.length).toBe(43);
   });
 });
 
@@ -1129,7 +1130,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(43);
+    expect(tools.length).toBe(44);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1690,7 +1691,7 @@ describe("Locations tools (round-trip)", () => {
   it("exposes 32 tools total", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(43);
+    expect(tools.length).toBe(44);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {
@@ -1996,6 +1997,52 @@ describe("Password tools (round-trip)", () => {
     // the rest of the record still comes through
     expect(text).toContain("VPN Admin");
     expect(text).toContain("admin");
+  });
+
+  it("get_password_metadata asks for no secret and returns only allow-listed fields", async () => {
+    const client = await connectPasswordClient();
+    mockFetch.mockResolvedValueOnce(
+      createMockResponse({
+        data: {
+          id: "55555",
+          type: "passwords",
+          attributes: {
+            name: "Staff WiFi",
+            username: "Office",
+            password: "hunter2",
+            notes: "PIN 4321",
+            "organization-name": "Acme",
+            "password-category-name": "WiFi",
+            archived: false,
+          },
+        },
+      })
+    );
+
+    const result = await client.callTool({ name: "get_password_metadata", arguments: { id: "55555" } });
+
+    const url = decodeURIComponent(mockFetch.mock.calls[0][0] as string);
+    expect(url).toContain("/passwords/55555");
+    expect(url).toContain("show_password=false");
+    const text = firstText(result);
+    expect(text).not.toContain("hunter2");
+    expect(text).not.toContain("PIN 4321");
+    expect(JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1))).toEqual({
+      name: "Staff WiFi",
+      username: "Office",
+      organizationName: "Acme",
+      passwordCategoryName: "WiFi",
+      archived: false,
+      id: "55555",
+    });
+  });
+
+  it("get_password_metadata requires an id", async () => {
+    const client = await connectPasswordClient();
+    const result = await client.callTool({ name: "get_password_metadata", arguments: {} });
+
+    expect(isError(result)).toBe(true);
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("get_password still returns the secret — redaction is list-only", async () => {
