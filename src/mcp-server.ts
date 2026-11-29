@@ -29,6 +29,7 @@ import {
   missingRequired,
   redactTraits,
   sortFields,
+  staleSelectValues,
   toField,
 } from "./utils/flexible-assets.js";
 
@@ -2360,7 +2361,9 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
         name: "get_flexible_asset",
         description:
           "Get one flexible asset by ID, with its traits keyed by each field's name_key (the same " +
-          "keys update_flexible_asset takes). Password field values are redacted.",
+          "keys update_flexible_asset takes). Password field values are redacted. stale_select_values " +
+          "lists Select fields whose stored value is no longer one of the field's options; an update " +
+          "must set those fields too.",
         annotations: {
           title: "Get flexible asset",
           readOnlyHint: true,
@@ -2384,7 +2387,8 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           "(from list_flexible_asset_fields) to values: text for Text, Textbox (HTML allowed), Select " +
           "and Date (YYYY-MM-DD); a number for Number; true/false for Checkbox; an array of record IDs " +
           "for Tag. A Text field takes at most 255 characters (max_length in list_flexible_asset_fields); " +
-          "put longer text in a Textbox field. Every required field must be set. Unknown keys are refused.",
+          "put longer text in a Textbox field. A Select field takes exactly one of its options (options " +
+          "in list_flexible_asset_fields). Every required field must be set. Unknown keys are refused.",
         annotations: {
           title: "Create flexible asset",
           readOnlyHint: false,
@@ -2418,8 +2422,10 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           "field keeps its current value (IT Glue replaces the whole trait set on update, so this tool " +
           "reads the current values and sends them back with your changes). Set a field to null to " +
           "clear it. Values take the same forms and limits as create_flexible_asset (Text fields at most " +
-          "255 characters). Refused when the asset holds " +
-          "a Password or Upload value that would have to be re-sent unchanged.",
+          "255 characters, Select values one of the options). Read the asset with get_flexible_asset " +
+          "first: any field in its stale_select_values must be set in this update too, or IT Glue " +
+          "refuses it. Refused when the asset holds a Password or Upload value that would have to be " +
+          "re-sent unchanged.",
         annotations: {
           title: "Update flexible asset",
           readOnlyHint: false,
@@ -3877,9 +3883,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const raw = await client.getRaw(`/flexible_assets/${id}`);
         const fields = await fieldsOfAsset(client, raw);
         const { traits, ...rest } = raw.attributes ?? {};
+        const stale = staleSelectValues(traits as Record<string, unknown> | undefined, fields);
         const asset = {
           ...deserializeResource({ ...raw, attributes: rest }),
           traits: redactTraits(traits as Record<string, unknown> | undefined, fields),
+          ...(stale.length > 0 ? { stale_select_values: stale } : {}),
         };
         return {
           content: [{ type: "text", text: JSON.stringify(asset, null, 2) }],

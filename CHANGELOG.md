@@ -3,6 +3,13 @@
 ### Added
 
 - **`update_configuration`**: update chosen fields on a configuration with `PATCH /configurations/:id`. Only an allow-listed set of fields is sent (text fields, two dates as `YYYY-MM-DD`, and type, status, location, contact, manufacturer, model and operating-system IDs); the organization and archive state cannot be changed through it. The result names any supplied field that IT Glue returned unchanged.
+- **Flexible asset Select fields: options are checked.** `list_flexible_asset_fields` gives
+  Select fields their `options`. `create_flexible_asset` / `update_flexible_asset` refuse a value
+  that is not an option. A stored value that is no longer an option (after an option is renamed
+  in IT Glue) made IT Glue refuse the whole update with 422 "is not a valid option", because an
+  update re-sends every field: `get_flexible_asset` now lists such fields under
+  `stale_select_values`, and `update_flexible_asset` refuses before sending unless the update sets
+  them, naming each field, its value and the options.
 - **Flexible asset Text fields: the 255-character limit is known up front.** IT Glue refuses a
   Text value over 255 characters with HTTP 422. `list_flexible_asset_fields` now gives Text
   fields `max_length: 255`, the two write tools' descriptions state the limit, and
