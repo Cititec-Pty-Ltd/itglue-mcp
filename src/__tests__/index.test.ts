@@ -365,6 +365,8 @@ describe("Tool Definitions", () => {
     { name: "unarchive_document", requiredFields: ["document_id"], properties: ["document_id"] },
     { name: "archive_configuration", requiredFields: ["configuration_id"], properties: ["configuration_id"] },
     { name: "unarchive_configuration", requiredFields: ["configuration_id"], properties: ["configuration_id"] },
+    { name: "archive_password", requiredFields: ["password_id"], properties: ["password_id"] },
+    { name: "unarchive_password", requiredFields: ["password_id"], properties: ["password_id"] },
     { name: "search_flexible_assets", requiredFields: ["flexible_asset_type_id"], properties: ["flexible_asset_type_id", "organization_id", "name", "page_size", "page_number", "sort"] },
     { name: "list_flexible_asset_types", requiredFields: [], properties: ["organization_id"] },
     { name: "list_flexible_asset_fields", requiredFields: ["flexible_asset_type_id"], properties: ["flexible_asset_type_id"] },
@@ -392,7 +394,7 @@ describe("Tool Definitions", () => {
   });
 
   it("should have 31 tools total", () => {
-    expect(tools.length).toBe(40);
+    expect(tools.length).toBe(42);
   });
 });
 
@@ -1127,7 +1129,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(41);
+    expect(tools.length).toBe(43);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1688,7 +1690,7 @@ describe("Locations tools (round-trip)", () => {
   it("exposes 32 tools total", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(41);
+    expect(tools.length).toBe(43);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {
@@ -3408,6 +3410,79 @@ describe("Document section tools (round-trip)", () => {
         expect(isError(result)).toBe(true);
         expect(firstText(result)).toContain("document_id is required");
         expect(mockFetch).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("archive_password / unarchive_password", () => {
+    it.each([
+      ["archive_password", true],
+      ["unarchive_password", false],
+    ])("%s PATCHes /passwords/:id with archived=%s and asks for no secret", async (tool, archived) => {
+      const client = await connectSectionsClient();
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({
+          data: { id: "321", type: "passwords", attributes: { name: "Old WiFi", archived } },
+        })
+      );
+
+      await client.callTool({ name: tool as string, arguments: { password_id: 321 } });
+
+      const { url, init } = requestOf();
+      expect(url).toBe("https://api.itglue.com/passwords/321?show_password=false");
+      expect(init.method).toBe("PATCH");
+      expect(bodyOf()).toEqual({ data: { type: "passwords", attributes: { archived } } });
+    });
+
+    it("never returns the password value, even if IT Glue sends it", async () => {
+      const client = await connectSectionsClient();
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({
+          data: {
+            id: "321",
+            type: "passwords",
+            attributes: { name: "Old WiFi", password: "s3cret-value", archived: true },
+          },
+        })
+      );
+
+      const result = await client.callTool({ name: "archive_password", arguments: { password_id: 321 } });
+
+      expect(isError(result)).toBe(false);
+      expect(firstText(result)).not.toContain("s3cret-value");
+      expect(firstText(result)).toContain("Old WiFi");
+    });
+
+    it("says so when IT Glue did not apply the archive", async () => {
+      const client = await connectSectionsClient();
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({ data: { id: "321", type: "passwords", attributes: { archived: false } } })
+      );
+
+      const result = await client.callTool({ name: "archive_password", arguments: { password_id: 321 } });
+
+      expect(firstText(result)).toContain("archived state is false");
+    });
+
+    it.each(["archive_password", "unarchive_password"])("%s requires password_id", async (tool) => {
+      const client = await connectSectionsClient();
+      const result = await client.callTool({ name: tool, arguments: {} });
+
+      expect(isError(result)).toBe(true);
+      expect(firstText(result)).toContain("password_id is required");
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it.each(["archive_password", "unarchive_password"])(
+      "%s surfaces an IT Glue API error instead of reporting success",
+      async (tool) => {
+        const client = await connectSectionsClient();
+        mockFetch.mockResolvedValueOnce(createErrorResponse(404, "Not Found"));
+
+        const result = await client.callTool({ name: tool, arguments: { password_id: 321 } });
+
+        expect(isError(result)).toBe(true);
+        expect(firstText(result)).toContain("404");
       }
     );
   });
