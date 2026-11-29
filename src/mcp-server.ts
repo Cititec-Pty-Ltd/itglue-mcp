@@ -960,6 +960,17 @@ export function stripPasswordValues(passwords: unknown[]): unknown[] {
   return omitResourceField(passwords, "password");
 }
 
+/**
+ * The only fields get_password_metadata returns. An allow-list, not a deny-list: a field IT Glue
+ * adds later (or the secret, if show_password=false is ignored) is left out by default. Notes are
+ * excluded because they often hold PINs and recovery codes.
+ */
+export const PASSWORD_METADATA_FIELDS = [
+  "id", "name", "username", "url", "organizationId", "organizationName", "passwordCategoryId",
+  "passwordCategoryName", "archived", "restricted", "resourceUrl", "createdAt", "updatedAt",
+  "passwordUpdatedAt",
+] as const;
+
 /** Advisory that document bodies are omitted from `search_documents` results. */
 export function documentBodyOmittedNote(): string {
   return (
@@ -1755,6 +1766,24 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             },
           },
           required: [],
+        },
+      },
+      {
+        name: "get_password_metadata",
+        description:
+          "Get a password entry's metadata by ID: name, username, URL, organization, category, " +
+          "archived state and dates. Never returns the password value or the notes (notes often " +
+          "hold PINs or recovery codes). Use it to identify an entry, for example before " +
+          "archive_password; use get_password only when the secret itself is needed.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+              description: "The password entry ID",
+            },
+          },
+          required: ["id"],
         },
       },
       {
@@ -3109,6 +3138,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           .join("\n\n");
         return {
           content: [{ type: "text", text: pwText }],
+        };
+      }
+
+      case "get_password_metadata": {
+        if (!args?.id) {
+          return {
+            content: [{ type: "text", text: "Error: Password ID is required" }],
+            isError: true,
+          };
+        }
+        const metaIds = pathIds(args, ["id"] as const);
+        if ("bad" in metaIds) return badIdError(metaIds.bad);
+        // Ask for no secret, then copy only allow-listed fields: the value and the notes never
+        // leave this function, whatever IT Glue sends back.
+        const record = await client.get<Record<string, unknown>>(`/passwords/${metaIds.ids.id}`, {
+          show_password: false,
+        });
+        const metadata: Record<string, unknown> = {};
+        for (const key of PASSWORD_METADATA_FIELDS) {
+          if (record && typeof record === "object" && key in record) metadata[key] = record[key];
+        }
+        return {
+          content: [{ type: "text", text: JSON.stringify(metadata, null, 2) }],
         };
       }
 
