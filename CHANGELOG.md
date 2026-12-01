@@ -2,6 +2,7 @@
 
 ### Added
 
+- **`create_configuration`**: create a configuration with `POST /organizations/:id/relationships/configurations`. Requires `organization_id`, `configuration_type_id` and `name`; the optional fields are the same allow-list as `update_configuration`. When `serial_number` is given, the organization is searched first and an existing configuration with that serial number stops the create (the result names it). The result names any supplied field IT Glue returned unchanged, and is wrapped as untrusted IT Glue data.
 - **`get_flexible_asset_type`** and **`get_flexible_asset_field`**: read one flexible asset type (`GET /flexible_asset_types/:id?include=flexible_asset_fields`, with its fields in display order; falls back to the type's field list if IT Glue does not side-load them) or one field (`GET /flexible_asset_fields/:id`, with Select options, Text max_length, type ID, show-in-list, use-for-title, expiration and decimals). Both are read-only and their results carry the untrusted-content markers, since names, descriptions and hints are free text.
 - **`update_configuration`**: update chosen fields on a configuration with `PATCH /configurations/:id`. Only an allow-listed set of fields is sent (text fields, two dates as `YYYY-MM-DD`, and type, status, location, contact, manufacturer, model and operating-system IDs); the organization and archive state cannot be changed through it. The result names any supplied field that IT Glue returned unchanged.
 - **Flexible asset Select fields: options are checked.** `list_flexible_asset_fields` gives

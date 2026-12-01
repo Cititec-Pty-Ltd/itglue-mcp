@@ -359,6 +359,23 @@ export function configurationUpdateAttributes(
 }
 
 /**
+ * Builds create_configuration's attributes, or an error message. Same allow-list
+ * as update_configuration, but name and configuration_type_id are required
+ * (IT Glue needs both to create a configuration).
+ */
+export function configurationCreateAttributes(
+  args: Record<string, unknown>
+): { attributes: Record<string, string | number> } | { error: string } {
+  if (typeof args.name !== "string" || args.name.trim() === "") {
+    return { error: "name is required and must be a non-empty string" };
+  }
+  if (positiveInteger(args.configuration_type_id) === undefined) {
+    return { error: "configuration_type_id is required and must be a positive integer" };
+  }
+  return configurationUpdateAttributes(args);
+}
+
+/**
  * Supplied attributes that the record IT Glue returned does not show with the
  * new value (IT Glue can ignore an attribute without an error). Compared as
  * strings, after mapping snake_case to the camelCase keys of a deserialized
@@ -2399,6 +2416,56 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           required: ["configuration_id"],
         },
       },
+      {
+        name: "create_configuration",
+        description:
+          "Create a new configuration (device/asset) in an IT Glue organization. Requires " +
+          "organization_id, configuration_type_id and name; the other fields are optional (find type, " +
+          "status, manufacturer, model and location IDs on existing configurations with " +
+          "search_configurations / get_configuration). If serial_number is given and the organization " +
+          "already has a configuration with that serial number, nothing is created and the existing " +
+          "record is named, so update it with update_configuration instead. Devices that an RMM or PSA " +
+          "syncs into IT Glue (Datto RMM, Autotask) should be created there, not here. The result lists " +
+          "any supplied field IT Glue did not apply.",
+        annotations: {
+          title: "Create configuration",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            organization_id: { type: "number", description: "Organization ID to create the configuration in" },
+            configuration_type_id: { type: "number", description: "Configuration type ID (required)" },
+            name: { type: "string", description: "Configuration name (required)" },
+            hostname: { type: "string", description: "Hostname" },
+            primary_ip: { type: "string", description: "Primary IP address" },
+            mac_address: { type: "string", description: "MAC address" },
+            default_gateway: { type: "string", description: "Default gateway" },
+            serial_number: {
+              type: "string",
+              description: "Serial number. Checked first: a configuration in the organization with the same serial number stops the create.",
+            },
+            asset_tag: { type: "string", description: "Asset tag" },
+            position: { type: "string", description: "Position (e.g. rack position)" },
+            installed_by: { type: "string", description: "Installed by" },
+            purchased_by: { type: "string", description: "Purchased by" },
+            notes: { type: "string", description: "Notes (HTML supported)" },
+            operating_system_notes: { type: "string", description: "Operating system notes" },
+            warranty_expires_at: { type: "string", description: "Warranty expiry date, YYYY-MM-DD" },
+            purchased_at: { type: "string", description: "Purchase date, YYYY-MM-DD" },
+            configuration_status_id: { type: "number", description: "Configuration status ID" },
+            location_id: { type: "number", description: "Location ID (in the same organization)" },
+            contact_id: { type: "number", description: "Contact ID (in the same organization)" },
+            manufacturer_id: { type: "number", description: "Manufacturer ID" },
+            model_id: { type: "number", description: "Model ID" },
+            operating_system_id: { type: "number", description: "Operating system ID" },
+          },
+          required: ["organization_id", "configuration_type_id", "name"],
+        },
+      },
       // Flexible Assets
       {
         name: "list_flexible_asset_types",
@@ -4013,6 +4080,42 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           : "";
         return {
           content: [{ type: "text", text: note + JSON.stringify(updated, null, 2) }],
+        };
+      }
+
+      case "create_configuration": {
+        const newCfgOrg = pathIds(args, ["organization_id"] as const);
+        if ("bad" in newCfgOrg) return badIdError(newCfgOrg.bad);
+        const newCfg = configurationCreateAttributes((args ?? {}) as Record<string, unknown>);
+        if ("error" in newCfg) return argumentError(newCfg.error);
+        const orgId = newCfgOrg.ids.organization_id;
+        // A serial number already in the organization means the device is
+        // documented: refuse rather than create a duplicate.
+        const serial = newCfg.attributes.serial_number;
+        if (typeof serial === "string" && serial.trim() !== "") {
+          const existing = await client.request<Record<string, unknown>>("/configurations", {
+            filter: { organizationId: orgId, serialNumber: serial },
+            page: { size: 5, number: 1 },
+          });
+          const rows = Array.isArray(existing.data) ? (existing.data as Array<Record<string, unknown>>) : [];
+          if (rows.length > 0) {
+            const named = rows.map((r) => `${String(r.name ?? "")} (id ${String(r.id)})`).join(", ");
+            return argumentError(
+              `organization ${orgId} already has a configuration with serial number ${serial}: ${named}. ` +
+                "Nothing was created; use update_configuration to change it."
+            );
+          }
+        }
+        const created = await client.post<Record<string, unknown>>(
+          `/organizations/${orgId}/relationships/configurations`,
+          { data: { type: "configurations", attributes: newCfg.attributes } }
+        );
+        const notAppliedNew = attributesNotApplied(newCfg.attributes, created);
+        const noteNew = notAppliedNew.length > 0
+          ? `Note: IT Glue created the configuration but did not apply: ${notAppliedNew.join(", ")}.\n\n`
+          : "";
+        return {
+          content: [{ type: "text", text: noteNew + JSON.stringify(created, null, 2) }],
         };
       }
 
