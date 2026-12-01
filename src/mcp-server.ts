@@ -4099,10 +4099,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           });
           const rows = Array.isArray(existing.data) ? (existing.data as Array<Record<string, unknown>>) : [];
           if (rows.length > 0) {
-            const named = rows.map((r) => `${String(r.name ?? "")} (id ${String(r.id)})`).join(", ");
+            // IDs only: names are IT Glue free text, and an error result does not
+            // get the untrusted-content markers.
+            const ids = rows.map((r) => `id ${String(r.id)}`).join(", ");
             return argumentError(
-              `organization ${orgId} already has a configuration with serial number ${serial}: ${named}. ` +
-                "Nothing was created; use update_configuration to change it."
+              `organization ${orgId} already has a configuration with serial number ${serial} (${ids}). ` +
+                "Nothing was created; read it with get_configuration and change it with update_configuration."
             );
           }
         }

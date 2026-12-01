@@ -294,7 +294,8 @@ describe("create_configuration", () => {
       arguments: { organization_id: 9, configuration_type_id: 12, name: "FW-1", serial_number: "SN9" },
     })) as ToolResult;
     expect(result.isError).toBe(true);
-    expect(text(result)).toContain("Old FW (id 88)");
+    expect(text(result)).toContain("(id 88)");
+    expect(text(result)).not.toContain("Old FW");
     expect(text(result)).toContain("Nothing was created");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
