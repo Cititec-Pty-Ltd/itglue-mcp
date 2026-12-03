@@ -105,6 +105,156 @@ export const USER_METRIC_SORT_FIELDS = [
   "date",
 ] as const;
 
+/**
+ * PSA integration types IT Glue accepts in `filter[psa_integration_type]`, as its developer docs
+ * list them. IT Glue rejects `filter[psa_id]` (HTTP 422) unless that filter comes with it.
+ */
+export const PSA_INTEGRATION_TYPES = [
+  "manage",
+  "autotask",
+  "tigerpaw",
+  "kaseya-bms",
+  "pulseway-psa",
+  "vorex",
+] as const;
+
+/** Used for `psa_id` filters when neither the call nor ITGLUE_PSA_INTEGRATION_TYPE names a type. */
+export const DEFAULT_PSA_INTEGRATION_TYPE = "autotask";
+
+/**
+ * RMM integration types IT Glue accepts in `filter[rmm_integration_type]`, as its developer docs
+ * list them. IT Glue requires that filter with `filter[rmm_id]`. The docs name no value for Datto
+ * RMM, so there is no built-in default: the type comes from the call or ITGLUE_RMM_INTEGRATION_TYPE.
+ */
+export const RMM_INTEGRATION_TYPES = [
+  "addigy",
+  "aem",
+  "atera",
+  "auvik",
+  "managed-workplace",
+  "continuum",
+  "jamf-pro",
+  "kaseya-vsa",
+  "automate",
+  "log-me-in",
+  "msp-rmm",
+  "meraki",
+  "msp-n-central",
+  "ninja-rmm",
+  "panorama9",
+  "pulseway-rmm",
+  "syncro",
+  "watchman-monitoring",
+  "office365",
+  "vsa-x",
+] as const;
+
+const PSA_INTEGRATION_TYPE_HINT =
+  `One of ${PSA_INTEGRATION_TYPES.join(", ")}. Used only with psa_id. When psa_id is given without it, ` +
+  `the server's ITGLUE_PSA_INTEGRATION_TYPE setting is used, or ${DEFAULT_PSA_INTEGRATION_TYPE} if that is not set.`;
+
+const RMM_INTEGRATION_TYPE_HINT =
+  `One of ${RMM_INTEGRATION_TYPES.join(", ")}. Used only with rmm_id. When rmm_id is given without it, ` +
+  `the server's ITGLUE_RMM_INTEGRATION_TYPE setting is used; if that is not set either, the call is refused.`;
+
+interface IntegrationFilterSpec {
+  idArg: string;
+  typeArg: string;
+  idKey: string;
+  typeKey: string;
+  envVar: string;
+  allowed: readonly string[];
+  fallback?: string;
+}
+
+/**
+ * Add an integration ID filter and its type filter (IT Glue accepts the ID only together with the
+ * type). The type comes from the call, else the env setting, else `spec.fallback`. Without the ID
+ * neither filter is sent. Returns an error message, leaving `filter` untouched, when the type is not
+ * one IT Glue accepts or none can be found.
+ */
+function addIntegrationFilter(
+  filter: Record<string, unknown>,
+  args: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined> | undefined,
+  spec: IntegrationFilterSpec
+): string | null {
+  const allowed = spec.allowed as readonly unknown[];
+  const explicit = args?.[spec.typeArg];
+  if (explicit !== undefined && explicit !== null && !allowed.includes(explicit)) {
+    return `Error: ${spec.typeArg} must be one of ${spec.allowed.join(", ")}`;
+  }
+  const id = args?.[spec.idArg];
+  if (id === undefined || id === null || id === "") return null;
+
+  let type = explicit as string | undefined | null;
+  if (!type) {
+    const configured = env?.[spec.envVar]?.trim().toLowerCase();
+    if (configured) {
+      if (!allowed.includes(configured)) {
+        return (
+          `Error: the server's ${spec.envVar} setting is not one of ` +
+          `${spec.allowed.join(", ")}. Pass ${spec.typeArg} explicitly.`
+        );
+      }
+      type = configured;
+    }
+  }
+  type ||= spec.fallback;
+  if (!type) {
+    return (
+      `Error: IT Glue only accepts ${spec.idArg} together with ${spec.typeArg}. Pass ` +
+      `${spec.typeArg} (one of ${spec.allowed.join(", ")}), or set ${spec.envVar} on the server.`
+    );
+  }
+  filter[spec.idKey] = String(id);
+  filter[spec.typeKey] = type;
+  return null;
+}
+
+function processEnv(): Record<string, string | undefined> | undefined {
+  return typeof process !== "undefined" ? process.env : undefined;
+}
+
+/**
+ * Add the `psaId` and `psaIntegrationType` filters for a `psa_id` search argument. The type comes
+ * from the call, else ITGLUE_PSA_INTEGRATION_TYPE, else "autotask".
+ */
+export function addPsaFilter(
+  filter: Record<string, unknown>,
+  args: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined> | undefined = processEnv()
+): string | null {
+  return addIntegrationFilter(filter, args, env, {
+    idArg: "psa_id",
+    typeArg: "psa_integration_type",
+    idKey: "psaId",
+    typeKey: "psaIntegrationType",
+    envVar: "ITGLUE_PSA_INTEGRATION_TYPE",
+    allowed: PSA_INTEGRATION_TYPES,
+    fallback: DEFAULT_PSA_INTEGRATION_TYPE,
+  });
+}
+
+/**
+ * Add the `rmmId` and `rmmIntegrationType` filters for an `rmm_id` search argument. The type comes
+ * from the call, else ITGLUE_RMM_INTEGRATION_TYPE; with neither, the call is refused.
+ */
+export function addRmmFilter(
+  filter: Record<string, unknown>,
+  args: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined> | undefined = processEnv()
+): string | null {
+  return addIntegrationFilter(filter, args, env, {
+    idArg: "rmm_id",
+    typeArg: "rmm_integration_type",
+    idKey: "rmmId",
+    typeKey: "rmmIntegrationType",
+    envVar: "ITGLUE_RMM_INTEGRATION_TYPE",
+    allowed: RMM_INTEGRATION_TYPES,
+  });
+}
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -1623,7 +1773,11 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
       // Organizations
       {
         name: "search_organizations",
-        description: "Search for organizations in IT Glue with optional filtering",
+        description:
+          "Search for organizations in IT Glue with optional filtering. To find the organization " +
+          "linked to a PSA company, pass psa_id (the company's ID in the PSA). IT Glue only accepts " +
+          "psa_id together with psa_integration_type; when that is omitted the server's " +
+          "ITGLUE_PSA_INTEGRATION_TYPE setting is used, or autotask if it is not set.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1641,7 +1795,14 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             },
             psa_id: {
               type: "string",
-              description: "Filter by PSA integration ID",
+              description:
+                "Filter by PSA integration ID (the record's ID in the PSA). IT Glue needs the PSA type " +
+                "with it: see psa_integration_type, which defaults to the server's setting or autotask.",
+            },
+            psa_integration_type: {
+              type: "string",
+              enum: [...PSA_INTEGRATION_TYPES],
+              description: PSA_INTEGRATION_TYPE_HINT,
             },
             page_size: {
               type: "number",
@@ -1676,7 +1837,11 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
       // Configurations
       {
         name: "search_configurations",
-        description: "Search for configurations (devices/assets) in IT Glue",
+        description:
+          "Search for configurations (devices/assets) in IT Glue. IT Glue only accepts psa_id together " +
+          "with psa_integration_type (default: the server's ITGLUE_PSA_INTEGRATION_TYPE, else autotask), and " +
+          "rmm_id together with rmm_integration_type (default: the server's ITGLUE_RMM_INTEGRATION_TYPE; " +
+          "with neither, a call with rmm_id is refused).",
         inputSchema: {
           type: "object",
           properties: {
@@ -1702,11 +1867,25 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             },
             rmm_id: {
               type: "string",
-              description: "Filter by RMM integration ID",
+              description:
+                "Filter by RMM integration ID (the device's ID in the RMM). IT Glue needs the RMM type " +
+                "with it: see rmm_integration_type.",
+            },
+            rmm_integration_type: {
+              type: "string",
+              enum: [...RMM_INTEGRATION_TYPES],
+              description: RMM_INTEGRATION_TYPE_HINT,
             },
             psa_id: {
               type: "string",
-              description: "Filter by PSA integration ID",
+              description:
+                "Filter by PSA integration ID (the record's ID in the PSA). IT Glue needs the PSA type " +
+                "with it: see psa_integration_type, which defaults to the server's setting or autotask.",
+            },
+            psa_integration_type: {
+              type: "string",
+              enum: [...PSA_INTEGRATION_TYPES],
+              description: PSA_INTEGRATION_TYPE_HINT,
             },
             page_size: {
               type: "number",
@@ -1771,7 +1950,14 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             },
             psa_id: {
               type: "string",
-              description: "Filter by PSA integration ID",
+              description:
+                "Filter by PSA integration ID (the record's ID in the PSA). IT Glue needs the PSA type " +
+                "with it: see psa_integration_type, which defaults to the server's setting or autotask.",
+            },
+            psa_integration_type: {
+              type: "string",
+              enum: [...PSA_INTEGRATION_TYPES],
+              description: PSA_INTEGRATION_TYPE_HINT,
             },
             page_size: {
               type: "number",
@@ -3077,6 +3263,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "search_organizations": {
         const params: Record<string, unknown> = {};
         const filter: Record<string, unknown> = {};
+        const psaError = addPsaFilter(filter, args);
+        if (psaError) return { content: [{ type: "text", text: psaError }], isError: true };
 
         // If no search term provided, elicit one from the user
         let orgName = args?.name as string | undefined;
@@ -3094,7 +3282,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (orgName) filter.name = orgName;
         if (args?.organization_type_id) filter.organizationTypeId = args.organization_type_id;
         if (args?.organization_status_id) filter.organizationStatusId = args.organization_status_id;
-        if (args?.psa_id) filter.psaId = args.psa_id;
 
         if (Object.keys(filter).length > 0) params.filter = filter;
         if (args?.sort) params.sort = args.sort;
@@ -3160,6 +3347,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "search_configurations": {
         const params: Record<string, unknown> = {};
         const filter: Record<string, unknown> = {};
+        const psaError = addPsaFilter(filter, args);
+        if (psaError) return { content: [{ type: "text", text: psaError }], isError: true };
+        const rmmError = addRmmFilter(filter, args);
+        if (rmmError) return { content: [{ type: "text", text: rmmError }], isError: true };
 
         let configOrgId = args?.organization_id as number | undefined;
 
@@ -3198,8 +3389,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (args?.configuration_type_id) filter.configurationTypeId = args.configuration_type_id;
         if (args?.configuration_status_id) filter.configurationStatusId = args.configuration_status_id;
         if (args?.serial_number) filter.serialNumber = args.serial_number;
-        if (args?.rmm_id) filter.rmmId = args.rmm_id;
-        if (args?.psa_id) filter.psaId = args.psa_id;
 
         if (Object.keys(filter).length > 0) params.filter = filter;
         if (args?.sort) params.sort = args.sort;
@@ -3242,6 +3431,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "search_locations": {
         const params: Record<string, unknown> = {};
         const filter: Record<string, unknown> = {};
+        const psaError = addPsaFilter(filter, args);
+        if (psaError) return { content: [{ type: "text", text: psaError }], isError: true };
 
         let locOrgId = args?.organization_id as number | undefined;
 
@@ -3279,7 +3470,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (args?.city) filter.city = args.city;
         if (args?.region_id) filter.regionId = args.region_id;
         if (args?.country_id) filter.countryId = args.country_id;
-        if (args?.psa_id) filter.psaId = args.psa_id;
 
         if (Object.keys(filter).length > 0) params.filter = filter;
         if (args?.sort) params.sort = args.sort;
