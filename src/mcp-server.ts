@@ -420,10 +420,11 @@ export function attributesNotApplied(
 }
 
 /**
- * Flexible asset type fields, per credential and type, for an hour. They are read on every
- * flexible asset create, update and read, and change only when someone edits the type in IT Glue.
- * A write refused for a field mismatch drops the type's entry and retries once with fresh fields
- * (see withFlexibleAssetFields).
+ * Flexible asset type fields, per credential and type, for an hour. They change only when someone
+ * edits the type in IT Glue. Served from the cache to creates and field listings; a create refused
+ * for a field mismatch drops the type's entry and retries once with fresh fields (see
+ * withFlexibleAssetFields). update_flexible_asset and get_flexible_asset decide from each field's
+ * kind what is re-sent or redacted, so they always read fresh fields (and refresh the entry).
  */
 const flexibleAssetFieldsCache = registerCache(
   new TtlCache<{ fields: FlexibleAssetField[]; complete: boolean }>({
@@ -490,41 +491,36 @@ interface FlexibleAssetWriteAttempt {
 }
 
 /**
- * Run a flexible asset write with the type's fields, from the cache while fresh. When cached
- * fields do not match the type (the write is refused locally for a field reason, or IT Glue
- * refuses it with a 422 about a field), the type may have changed since they were cached: drop
- * them and run the write once more with fields read afresh. This is safe because nothing was
- * written either way: a local refusal sends nothing, and a 422 is a rejected request. Fields read
- * fresh by this call are never retried.
+ * Run a flexible asset create with the type's fields, from the cache while fresh. A create sends
+ * only the supplied traits, so stale cached fields can at worst refuse it. When cached fields do
+ * not match the type (the create is refused locally for a field reason, or IT Glue refuses it with
+ * a 422 about a field), the type may have changed since they were cached: drop them and run the
+ * create once more with fields read afresh. This is safe because nothing was written either way:
+ * a local refusal sends nothing, and a 422 is a rejected request. Fields read fresh by this call
+ * are never retried. (Updates and reads that expose trait values always read fresh fields.)
  */
 async function withFlexibleAssetFields(
   client: ITGlueClient,
   typeId: number,
   suppliedKeys: string[],
-  run: (fields: FlexibleAssetField[], cached: boolean) => Promise<FlexibleAssetWriteAttempt>
+  run: (fields: FlexibleAssetField[]) => Promise<FlexibleAssetWriteAttempt>
 ): Promise<CallToolResult> {
   const first = await loadFlexibleAssetFields(client, typeId);
-  if (!first.cached) return (await run(first.value, false)).result;
+  if (!first.cached) return (await run(first.value)).result;
   try {
-    const attempt = await run(first.value, true);
+    const attempt = await run(first.value);
     if (!attempt.fieldMismatch) return attempt.result;
   } catch (err) {
     const keys = [...suppliedKeys, ...first.value.map((f) => f.name_key)];
     if (!isFieldMismatchError(err, keys)) throw err;
   }
-  return (await run(await refreshFlexibleAssetFields(client, typeId), false)).result;
+  return (await run(await refreshFlexibleAssetFields(client, typeId))).result;
 }
 
-/** Drop a type's cached fields and read them afresh. */
+/** Drop a type's cached fields, read them afresh, and cache the fresh ones. */
 async function refreshFlexibleAssetFields(client: ITGlueClient, typeId: number): Promise<FlexibleAssetField[]> {
   flexibleAssetFieldsCache.delete(flexibleAssetFieldsKey(client, typeId));
   return (await loadFlexibleAssetFields(client, typeId)).value;
-}
-
-/** Stored trait keys that are not fields of the type (as far as `fields` knows). */
-function unknownTraitKeys(traits: Record<string, unknown> | undefined, fields: FlexibleAssetField[]): string[] {
-  const known = new Set(fields.map((f) => f.name_key));
-  return Object.keys(traits ?? {}).filter((k) => !known.has(k));
 }
 
 
@@ -4489,42 +4485,21 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         const raw = await client.getRaw(`/flexible_assets/${id}`);
         const stored = raw.attributes?.traits as Record<string, unknown> | undefined;
-        const traitsGiven = traitsObjectGiven(args?.traits);
-        const suppliedKeys = traitsGiven ? Object.keys(args?.traits as Record<string, unknown>) : [];
-        return await withFlexibleAssetFields(client, typeIdOfAsset(raw), suppliedKeys, async (fields, cached) => {
-          // IT Glue replaces the whole trait set, and the merge below sends only known fields: a
-          // stored key that cached fields do not know (a field added since) would be cleared.
-          // Never write with such fields; read them afresh instead.
-          const unknownStored = cached ? unknownTraitKeys(stored, fields) : [];
-          const checked = checkSuppliedTraits(args?.traits, fields);
-          if ("error" in checked) {
-            return { result: writeRefused(checked.error), fieldMismatch: traitsGiven || unknownStored.length > 0 };
-          }
-          if (unknownStored.length > 0) {
-            return {
-              result: writeRefused(
-                `this asset holds field(s) its type's field list does not have: ${unknownStored.join(", ")}. ` +
-                  "IT Glue replaces every field on update, so they would be cleared. Try again shortly, or make " +
-                  "this change in IT Glue."
-              ),
-              fieldMismatch: true,
-            };
-          }
-          const merged = mergeTraitsForUpdate(stored, checked.traits, fields);
-          if ("error" in merged) return { result: writeRefused(merged.error), fieldMismatch: true };
-          const updated = await client.patch<Record<string, unknown>>(`/flexible_assets/${id}`, {
-            data: { type: "flexible-assets", attributes: { traits: merged.traits } },
-          });
-          const { traits: _updatedTraits, ...summary } = updated ?? {};
-          return {
-            result: {
-              content: [
-                { type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) },
-              ],
-            },
-            fieldMismatch: false,
-          };
+        // IT Glue replaces the whole trait set, and the merge decides from each field's kind what
+        // is re-sent, cleared or refused (Password, Upload, Header). Cached fields could have the
+        // wrong kind, so an update always reads the fields afresh, and refreshes the cache.
+        const fields = await refreshFlexibleAssetFields(client, typeIdOfAsset(raw));
+        const checked = checkSuppliedTraits(args?.traits, fields);
+        if ("error" in checked) return writeRefused(checked.error);
+        const merged = mergeTraitsForUpdate(stored, checked.traits, fields);
+        if ("error" in merged) return writeRefused(merged.error);
+        const updated = await client.patch<Record<string, unknown>>(`/flexible_assets/${id}`, {
+          data: { type: "flexible-assets", attributes: { traits: merged.traits } },
         });
+        const { traits: _updatedTraits, ...summary } = updated ?? {};
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) }],
+        };
       }
 
       case "search_contacts":

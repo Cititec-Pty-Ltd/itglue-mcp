@@ -321,7 +321,21 @@ describe("flexible asset field cache", () => {
     expect(methods()).toEqual(["POST"]); // fields from the cache, the 500 is not retried
   });
 
-  it("an update re-reads cached fields that lack a stored key, so the PATCH keeps its value", async () => {
+  it("an update refuses a field that became a Password field under the same key, before writing", async () => {
+    const client = await connect();
+    const isp = (kind: string) => ({ data: [FIELDS.data[0], fieldRecord("2", "isp", kind)], meta: META });
+    mockFetch
+      .mockReturnValueOnce(respond(isp("Text"))) // cached with the old kind
+      .mockReturnValueOnce(respond(asset({ name: "Main office", isp: "stored-secret" })))
+      .mockReturnValueOnce(respond(isp("Password")));
+    await listFields(client);
+    const result = await client.callTool({ name: "update_flexible_asset", arguments: { id: 900, traits: { name: "B" } } });
+    expect(isError(result)).toBe(true);
+    expect(text(result)).toContain("isp (Password)");
+    expect(methods()).not.toContain("PATCH");
+  });
+
+  it("an update always reads the fields afresh, so a field added since is kept in the PATCH", async () => {
     const client = await connect();
     mockFetch
       .mockReturnValueOnce(respond(FIELDS)) // cached by the listing

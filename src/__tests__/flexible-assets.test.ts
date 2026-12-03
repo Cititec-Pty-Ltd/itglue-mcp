@@ -365,17 +365,17 @@ describe("flexible asset tools", () => {
     expect(text(refused)).toContain('provider = "Exmaple ISP" (options: Example ISP | Other ISP)');
     expect(mockFetch).toHaveBeenCalledTimes(2);
 
-    // The second update reuses the fields the first one cached: asset read, then the PATCH.
     mockFetch.mockReset();
     mockFetch
       .mockReturnValueOnce(respond(asset({ name: "Main office", provider: "Exmaple ISP" })))
+      .mockReturnValueOnce(respond(FIELD_RECORDS))
       .mockReturnValueOnce(respond(asset({})));
     const ok = await client.callTool({
       name: "update_flexible_asset",
       arguments: { id: 900, traits: { isp: "x", provider: "Example ISP" } },
     });
     expect(isError(ok)).toBe(false);
-    expect((call(1).body as { data: { attributes: { traits: Record<string, unknown> } } }).data.attributes.traits)
+    expect((call(2).body as { data: { attributes: { traits: Record<string, unknown> } } }).data.attributes.traits)
       .toEqual({ name: "Main office", isp: "x", provider: "Example ISP" });
   });
 
