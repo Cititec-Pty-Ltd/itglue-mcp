@@ -372,6 +372,16 @@ Once configured, you can ask Claude:
 - "Find all passwords for organization ID 100"
 - "Search for flexible assets of type 54321"
 
+## Caching
+
+The server keeps three lookups in memory, per IT Glue endpoint and credential (keyed by a sha256, never the key itself):
+
+- **Flexible asset type fields**, for 1 hour. `create_flexible_asset`, `list_flexible_asset_fields` and `get_flexible_asset_type` (when IT Glue does not side-load the fields) read them from the cache. If a create using cached fields is refused for a field reason (an unknown or changed field, or IT Glue answering 422 about a field), the fields are read again and the create is retried once; nothing has been written at that point. `update_flexible_asset` and `get_flexible_asset` decide from each field's current kind what is re-sent or redacted, so they always read the fields afresh (and refresh the cache).
+- **The organization listing** that `search_organizations` walks when an exact name finds nothing, for 10 minutes. The exact-name query is still sent on every search.
+- **The unfiltered `list_flexible_asset_types` page**, for 1 hour, when it holds every type.
+
+A failed or partial read is never cached, and concurrent calls share one request. Restart the server to clear the caches.
+
 ## Security Notes
 
 - Password search results do not include actual password values for security
