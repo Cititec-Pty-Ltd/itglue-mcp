@@ -23,6 +23,15 @@ import { buildDocumentCard, DOCUMENT_CARD_META } from "./card.builder.js";
 import { applyUntrustedContentMarkers } from "./utils/untrusted-content.js";
 import { ITGlueRateLimitError, fetchWithRateLimitRetry, retryAfterSecondsOf } from "./rate-limit.js";
 import {
+  FLEXIBLE_ASSET_FIELDS_TTL_MS,
+  FLEXIBLE_ASSET_TYPES_TTL_MS,
+  ORGANIZATION_LIST_TTL_MS,
+  TtlCache,
+  credentialScope,
+  registerCache,
+  type CacheRead,
+} from "./utils/lookup-cache.js";
+import {
   type FlexibleAssetField,
   checkSuppliedTraits,
   mergeTraitsForUpdate,
@@ -410,21 +419,154 @@ export function attributesNotApplied(
   return notApplied;
 }
 
-/** A flexible asset type's fields, in display order (one request; types rarely have 100+ fields). */
-async function flexibleAssetFields(client: ITGlueClient, typeId: number): Promise<FlexibleAssetField[]> {
-  const result = await client.request<Record<string, unknown>>(
-    `/flexible_asset_types/${typeId}/relationships/flexible_asset_fields`,
-    { page: { size: 1000, number: 1 } }
-  );
-  return sortFields(result.data.map(toField).filter((f): f is FlexibleAssetField => f !== null));
+/**
+ * Flexible asset type fields, per credential and type, for an hour. They are read on every
+ * flexible asset create, update and read, and change only when someone edits the type in IT Glue.
+ * A write refused for a field mismatch drops the type's entry and retries once with fresh fields
+ * (see withFlexibleAssetFields).
+ */
+const flexibleAssetFieldsCache = registerCache(
+  new TtlCache<{ fields: FlexibleAssetField[]; complete: boolean }>({
+    ttlMs: FLEXIBLE_ASSET_FIELDS_TTL_MS,
+    maxEntries: 500,
+  })
+);
+
+function flexibleAssetFieldsKey(client: ITGlueClient, typeId: number): string {
+  return `${client.cacheScope}:${typeId}`;
 }
 
-/** The fields of the type a raw flexible asset belongs to. */
-async function fieldsOfAsset(client: ITGlueClient, raw: JsonApiResource): Promise<FlexibleAssetField[]> {
+/**
+ * A flexible asset type's fields, in display order (one request; types rarely have 100+ fields),
+ * and whether they came from the cache. A listing with a further page is returned but not cached.
+ */
+async function loadFlexibleAssetFields(
+  client: ITGlueClient,
+  typeId: number
+): Promise<CacheRead<FlexibleAssetField[]>> {
+  const read = await flexibleAssetFieldsCache.get(
+    flexibleAssetFieldsKey(client, typeId),
+    async () => {
+      const result = await client.request<Record<string, unknown>>(
+        `/flexible_asset_types/${typeId}/relationships/flexible_asset_fields`,
+        { page: { size: 1000, number: 1 } }
+      );
+      return {
+        fields: sortFields(result.data.map(toField).filter((f): f is FlexibleAssetField => f !== null)),
+        complete: !result.meta.nextPage,
+      };
+    },
+    (value) => value.complete
+  );
+  return { value: read.value.fields, cached: read.cached };
+}
+
+/** A flexible asset type's fields, in display order. */
+async function flexibleAssetFields(client: ITGlueClient, typeId: number): Promise<FlexibleAssetField[]> {
+  return (await loadFlexibleAssetFields(client, typeId)).value;
+}
+
+/** The flexible asset type ID of a raw flexible asset. */
+function typeIdOfAsset(raw: JsonApiResource): number {
   const typeId = positiveInteger(raw.attributes?.["flexible-asset-type-id"]);
   if (typeId === undefined) throw new Error(`Flexible asset ${raw.id} has no flexible asset type`);
-  return flexibleAssetFields(client, typeId);
+  return typeId;
 }
+
+/**
+ * A 422 from IT Glue that is about a field: it mentions traits or fields, or names one of the
+ * keys involved. IT Glue refused the request, so nothing was written.
+ */
+function isFieldMismatchError(err: unknown, keys: string[]): boolean {
+  if (apiErrorStatus(err) !== 422) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /trait|field/i.test(msg) || keys.some((k) => k !== "" && msg.includes(k));
+}
+
+/** One attempt of a flexible asset write: its result, and whether it failed for a field mismatch. */
+interface FlexibleAssetWriteAttempt {
+  result: CallToolResult;
+  fieldMismatch: boolean;
+}
+
+/**
+ * Run a flexible asset write with the type's fields, from the cache while fresh. When cached
+ * fields do not match the type (the write is refused locally for a field reason, or IT Glue
+ * refuses it with a 422 about a field), the type may have changed since they were cached: drop
+ * them and run the write once more with fields read afresh. This is safe because nothing was
+ * written either way: a local refusal sends nothing, and a 422 is a rejected request. Fields read
+ * fresh by this call are never retried.
+ */
+async function withFlexibleAssetFields(
+  client: ITGlueClient,
+  typeId: number,
+  suppliedKeys: string[],
+  run: (fields: FlexibleAssetField[], cached: boolean) => Promise<FlexibleAssetWriteAttempt>
+): Promise<CallToolResult> {
+  const first = await loadFlexibleAssetFields(client, typeId);
+  if (!first.cached) return (await run(first.value, false)).result;
+  try {
+    const attempt = await run(first.value, true);
+    if (!attempt.fieldMismatch) return attempt.result;
+  } catch (err) {
+    const keys = [...suppliedKeys, ...first.value.map((f) => f.name_key)];
+    if (!isFieldMismatchError(err, keys)) throw err;
+  }
+  return (await run(await refreshFlexibleAssetFields(client, typeId), false)).result;
+}
+
+/** Drop a type's cached fields and read them afresh. */
+async function refreshFlexibleAssetFields(client: ITGlueClient, typeId: number): Promise<FlexibleAssetField[]> {
+  flexibleAssetFieldsCache.delete(flexibleAssetFieldsKey(client, typeId));
+  return (await loadFlexibleAssetFields(client, typeId)).value;
+}
+
+/** Stored trait keys that are not fields of the type (as far as `fields` knows). */
+function unknownTraitKeys(traits: Record<string, unknown> | undefined, fields: FlexibleAssetField[]): string[] {
+  const known = new Set(fields.map((f) => f.name_key));
+  return Object.keys(traits ?? {}).filter((k) => !known.has(k));
+}
+
+/**
+ * A type's fields for reading an asset's stored traits: from the cache, unless a stored key is
+ * missing from the cached fields (a field added since they were cached), then read afresh.
+ */
+async function fieldsCoveringTraits(
+  client: ITGlueClient,
+  typeId: number,
+  traits: Record<string, unknown> | undefined
+): Promise<FlexibleAssetField[]> {
+  const read = await loadFlexibleAssetFields(client, typeId);
+  if (!read.cached || unknownTraitKeys(traits, read.value).length === 0) return read.value;
+  return refreshFlexibleAssetFields(client, typeId);
+}
+
+/** A tool error result for a flexible asset write. Nothing has been sent to IT Glue. */
+function writeRefused(message: string): CallToolResult {
+  return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
+}
+
+/** Whether a traits argument is a non-empty plain object (its shape, not its keys, is right). */
+function traitsObjectGiven(traits: unknown): traits is Record<string, unknown> {
+  return !!traits && typeof traits === "object" && !Array.isArray(traits) && Object.keys(traits).length > 0;
+}
+
+/**
+ * The organization listing {@link searchByNameWithFallback} walks, per credential, filters and
+ * sort, for ten minutes: a name that matches nothing exactly otherwise re-reads up to five pages
+ * of 1,000 organizations on every search.
+ */
+const organizationListCache = registerCache(
+  new TtlCache<NameFallbackListing>({ ttlMs: ORGANIZATION_LIST_TTL_MS, maxEntries: 20 })
+);
+
+/**
+ * The unfiltered list_flexible_asset_types page, per credential, for an hour. Cached only when
+ * the page holds every type (no further page).
+ */
+const flexibleAssetTypesCache = registerCache(
+  new TtlCache<{ data: unknown[]; meta: PaginationMeta }>({ ttlMs: FLEXIBLE_ASSET_TYPES_TTL_MS, maxEntries: 100 })
+);
 
 /**
  * Record types that IT Glue accepts attachments on, as the plural path segment
@@ -470,6 +612,7 @@ export class ITGlueClient {
   private readonly apiKey?: string;
   private readonly jwt?: string;
   private readonly baseUrl: string;
+  private scope?: string;
 
   constructor(config: {
     apiKey?: string;
@@ -508,6 +651,15 @@ export class ITGlueClient {
    * Build the auth header for outbound requests. JWT (when present) wins over
    * API key because it carries strictly broader scope on the IT Glue API.
    */
+  /**
+   * A sha256 of this client's endpoint and the credential it sends, for lookup cache keys (see
+   * utils/lookup-cache.ts). Never the credential itself.
+   */
+  get cacheScope(): string {
+    this.scope ??= credentialScope(this.baseUrl, this.jwt ? `jwt:${this.jwt}` : `key:${this.apiKey}`);
+    return this.scope;
+  }
+
   private authHeaders(): Record<string, string> {
     if (this.jwt) return { Authorization: `Bearer ${this.jwt}` };
     return { "x-api-key": this.apiKey as string };
@@ -1220,6 +1372,9 @@ export function nameFilterWasIgnored(items: unknown[], name: string): boolean {
  * of the accumulated matches, so pagination behaves the same as any other
  * search result from the tool's perspective. Callers also use it when
  * {@link nameFilterWasIgnored} shows IT Glue dropped the name filter.
+ *
+ * With `listingCache`, the walked listing is kept under `key` (search_organizations keeps the
+ * organization listing for ten minutes), so later searches match against it without re-reading.
  */
 export async function searchByNameWithFallback(
   fetchPage: (page: {
@@ -1227,23 +1382,18 @@ export async function searchByNameWithFallback(
     number: number;
   }) => Promise<{ data: unknown[]; meta: PaginationMeta }>,
   name: string,
-  page: { size: number; number: number }
+  page: { size: number; number: number },
+  listingCache?: { cache: TtlCache<NameFallbackListing>; key: string }
 ): Promise<NameFallbackResult> {
+  const listing = listingCache
+    ? (await listingCache.cache.get(listingCache.key, () => walkNameFallbackListing(fetchPage))).value
+    : await walkNameFallbackListing(fetchPage);
   const needle = name.toLowerCase();
-  const matches: unknown[] = [];
-  let capped = false;
-
-  for (let pageNumber = 1; pageNumber <= NAME_FALLBACK_MAX_PAGES; pageNumber++) {
-    const result = await fetchPage({ size: NAME_FALLBACK_PAGE_SIZE, number: pageNumber });
-    for (const item of result.data) {
-      const itemName = (item as { name?: unknown } | null)?.name;
-      if (typeof itemName === "string" && itemName.toLowerCase().includes(needle)) {
-        matches.push(item);
-      }
-    }
-    if (!result.meta.nextPage) break;
-    if (pageNumber === NAME_FALLBACK_MAX_PAGES) capped = true;
-  }
+  const matches = listing.items.filter((item) => {
+    const itemName = (item as { name?: unknown } | null)?.name;
+    return typeof itemName === "string" && itemName.toLowerCase().includes(needle);
+  });
+  const capped = listing.capped;
 
   const totalCount = matches.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / page.size));
@@ -1260,6 +1410,35 @@ export async function searchByNameWithFallback(
     },
     capped,
   };
+}
+
+/**
+ * Every record {@link searchByNameWithFallback} read, before matching. `capped` as in
+ * {@link NameFallbackResult}: the walk stopped at NAME_FALLBACK_MAX_PAGES with more to read.
+ */
+export interface NameFallbackListing {
+  items: unknown[];
+  capped: boolean;
+}
+
+/**
+ * Read the listing a name fallback matches against: pages of NAME_FALLBACK_PAGE_SIZE until one
+ * reports no `nextPage`, or NAME_FALLBACK_MAX_PAGES. A failed page throws, so a partly read
+ * listing is never returned (or cached). A capped listing is the walk's normal, complete result:
+ * the same request always reads the same first pages.
+ */
+async function walkNameFallbackListing(
+  fetchPage: (page: { size: number; number: number }) => Promise<{ data: unknown[]; meta: PaginationMeta }>
+): Promise<NameFallbackListing> {
+  const items: unknown[] = [];
+  let capped = false;
+  for (let pageNumber = 1; pageNumber <= NAME_FALLBACK_MAX_PAGES; pageNumber++) {
+    const result = await fetchPage({ size: NAME_FALLBACK_PAGE_SIZE, number: pageNumber });
+    items.push(...result.data);
+    if (!result.meta.nextPage) break;
+    if (pageNumber === NAME_FALLBACK_MAX_PAGES) capped = true;
+  }
+  return { items, capped };
 }
 
 /**
@@ -2960,7 +3139,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 page: fallbackPage,
               }),
             orgName,
-            page
+            page,
+            {
+              cache: organizationListCache,
+              key: `${client.cacheScope}:${JSON.stringify({ filter: otherFilters, sort: args?.sort ?? null })}`,
+            }
           );
           result = { data: fallback.data, meta: fallback.meta };
           note = nameFallbackNote("organizations", orgName, fallback.capped);
@@ -4129,7 +4312,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         params.page = { size: 100, number: 1 };
 
-        const result = await client.request("/flexible_asset_types", params);
+        // The unfiltered list is the same for an hour at a time; cache it when it is complete.
+        const result = args?.organization_id
+          ? await client.request<unknown>("/flexible_asset_types", params)
+          : (
+              await flexibleAssetTypesCache.get(
+                client.cacheScope,
+                () => client.request<unknown>("/flexible_asset_types", params),
+                (listed) => !listed.meta.nextPage
+              )
+            ).value;
         return {
           content: [
             {
@@ -4247,12 +4439,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           };
         }
         const raw = await client.getRaw(`/flexible_assets/${id}`);
-        const fields = await fieldsOfAsset(client, raw);
         const { traits, ...rest } = raw.attributes ?? {};
-        const stale = staleSelectValues(traits as Record<string, unknown> | undefined, fields);
+        const stored = traits as Record<string, unknown> | undefined;
+        // A stored key the cached fields do not know means the type changed since they were
+        // cached (a new field could be a Password field): read the fields afresh.
+        const fields = await fieldsCoveringTraits(client, typeIdOfAsset(raw), stored);
+        const stale = staleSelectValues(stored, fields);
         const asset = {
           ...deserializeResource({ ...raw, attributes: rest }),
-          traits: redactTraits(traits as Record<string, unknown> | undefined, fields),
+          traits: redactTraits(stored, fields),
           ...(stale.length > 0 ? { stale_select_values: stale } : {}),
         };
         return {
@@ -4269,28 +4464,31 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
-        const fields = await flexibleAssetFields(client, typeId);
-        const checked = checkSuppliedTraits(args?.traits, fields);
-        if ("error" in checked) {
-          return { content: [{ type: "text", text: `Error: ${checked.error}` }], isError: true };
-        }
-        const missing = missingRequired(checked.traits, fields);
-        if (missing.length > 0) {
+        // A refusal that depends on the fields (anything but a traits argument of the wrong
+        // shape) may come from stale cached fields; withFlexibleAssetFields then retries once.
+        const traitsGiven = traitsObjectGiven(args?.traits);
+        const suppliedKeys = traitsGiven ? Object.keys(args?.traits as Record<string, unknown>) : [];
+        return await withFlexibleAssetFields(client, typeId, suppliedKeys, async (fields) => {
+          const checked = checkSuppliedTraits(args?.traits, fields);
+          if ("error" in checked) return { result: writeRefused(checked.error), fieldMismatch: traitsGiven };
+          const missing = missingRequired(checked.traits, fields);
+          if (missing.length > 0) {
+            return { result: writeRefused(`required field(s) not set: ${missing.join(", ")}`), fieldMismatch: true };
+          }
+          const created = await client.post<Record<string, unknown>>("/flexible_assets", {
+            data: {
+              type: "flexible-assets",
+              attributes: { organization_id: orgId, flexible_asset_type_id: typeId, traits: checked.traits },
+            },
+          });
+          const { traits: _createdTraits, ...summary } = created ?? {};
           return {
-            content: [{ type: "text", text: `Error: required field(s) not set: ${missing.join(", ")}` }],
-            isError: true,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ ...summary, fields_set: Object.keys(checked.traits) }, null, 2) }],
+            },
+            fieldMismatch: false,
           };
-        }
-        const created = await client.post<Record<string, unknown>>("/flexible_assets", {
-          data: {
-            type: "flexible-assets",
-            attributes: { organization_id: orgId, flexible_asset_type_id: typeId, traits: checked.traits },
-          },
         });
-        const { traits: _createdTraits, ...summary } = created ?? {};
-        return {
-          content: [{ type: "text", text: JSON.stringify({ ...summary, fields_set: Object.keys(checked.traits) }, null, 2) }],
-        };
       }
 
       case "update_flexible_asset": {
@@ -4302,26 +4500,43 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           };
         }
         const raw = await client.getRaw(`/flexible_assets/${id}`);
-        const fields = await fieldsOfAsset(client, raw);
-        const checked = checkSuppliedTraits(args?.traits, fields);
-        if ("error" in checked) {
-          return { content: [{ type: "text", text: `Error: ${checked.error}` }], isError: true };
-        }
-        const merged = mergeTraitsForUpdate(
-          raw.attributes?.traits as Record<string, unknown> | undefined,
-          checked.traits,
-          fields
-        );
-        if ("error" in merged) {
-          return { content: [{ type: "text", text: `Error: ${merged.error}` }], isError: true };
-        }
-        const updated = await client.patch<Record<string, unknown>>(`/flexible_assets/${id}`, {
-          data: { type: "flexible-assets", attributes: { traits: merged.traits } },
+        const stored = raw.attributes?.traits as Record<string, unknown> | undefined;
+        const traitsGiven = traitsObjectGiven(args?.traits);
+        const suppliedKeys = traitsGiven ? Object.keys(args?.traits as Record<string, unknown>) : [];
+        return await withFlexibleAssetFields(client, typeIdOfAsset(raw), suppliedKeys, async (fields, cached) => {
+          // IT Glue replaces the whole trait set, and the merge below sends only known fields: a
+          // stored key that cached fields do not know (a field added since) would be cleared.
+          // Never write with such fields; read them afresh instead.
+          const unknownStored = cached ? unknownTraitKeys(stored, fields) : [];
+          const checked = checkSuppliedTraits(args?.traits, fields);
+          if ("error" in checked) {
+            return { result: writeRefused(checked.error), fieldMismatch: traitsGiven || unknownStored.length > 0 };
+          }
+          if (unknownStored.length > 0) {
+            return {
+              result: writeRefused(
+                `this asset holds field(s) its type's field list does not have: ${unknownStored.join(", ")}. ` +
+                  "IT Glue replaces every field on update, so they would be cleared. Try again shortly, or make " +
+                  "this change in IT Glue."
+              ),
+              fieldMismatch: true,
+            };
+          }
+          const merged = mergeTraitsForUpdate(stored, checked.traits, fields);
+          if ("error" in merged) return { result: writeRefused(merged.error), fieldMismatch: true };
+          const updated = await client.patch<Record<string, unknown>>(`/flexible_assets/${id}`, {
+            data: { type: "flexible-assets", attributes: { traits: merged.traits } },
+          });
+          const { traits: _updatedTraits, ...summary } = updated ?? {};
+          return {
+            result: {
+              content: [
+                { type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) },
+              ],
+            },
+            fieldMismatch: false,
+          };
         });
-        const { traits: _updatedTraits, ...summary } = updated ?? {};
-        return {
-          content: [{ type: "text", text: JSON.stringify({ ...summary, fields_changed: Object.keys(checked.traits) }, null, 2) }],
-        };
       }
 
       case "search_contacts":
