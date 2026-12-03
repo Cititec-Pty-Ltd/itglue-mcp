@@ -340,7 +340,7 @@ describe("flexible asset field cache", () => {
     });
   });
 
-  it("get_flexible_asset re-reads cached fields that lack a stored key, so a new Password field is redacted", async () => {
+  it("get_flexible_asset always reads the fields afresh, so a new Password field is redacted", async () => {
     const client = await connect();
     mockFetch
       .mockReturnValueOnce(respond(FIELDS))
@@ -349,6 +349,23 @@ describe("flexible asset field cache", () => {
     await listFields(client);
     const out = text(await client.callTool({ name: "get_flexible_asset", arguments: { id: 900 } }));
     expect(out).not.toContain("do-not-show");
+    expect(fieldsCalls()).toBe(2);
+  });
+
+  it("get_flexible_asset redacts a field that became a Password field under the same key", async () => {
+    const client = await connect();
+    const isp = (kind: string) => ({ data: [FIELDS.data[0], fieldRecord("2", "isp", kind)], meta: META });
+    mockFetch
+      .mockReturnValueOnce(respond(isp("Text"))) // cached with the old kind
+      .mockReturnValueOnce(respond(asset({ name: "Main office", isp: "do-not-show" })))
+      .mockReturnValueOnce(respond(isp("Password")))
+      .mockReturnValueOnce(respond(asset({})));
+    await listFields(client);
+    const out = text(await client.callTool({ name: "get_flexible_asset", arguments: { id: 900 } }));
+    expect(out).not.toContain("do-not-show");
+    expect(fieldsCalls()).toBe(2);
+    // The fresh read refreshed the cache: a create now uses it without another read.
+    await createAsset(client, { name: "A" });
     expect(fieldsCalls()).toBe(2);
   });
 });

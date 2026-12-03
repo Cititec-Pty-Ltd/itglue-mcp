@@ -527,19 +527,6 @@ function unknownTraitKeys(traits: Record<string, unknown> | undefined, fields: F
   return Object.keys(traits ?? {}).filter((k) => !known.has(k));
 }
 
-/**
- * A type's fields for reading an asset's stored traits: from the cache, unless a stored key is
- * missing from the cached fields (a field added since they were cached), then read afresh.
- */
-async function fieldsCoveringTraits(
-  client: ITGlueClient,
-  typeId: number,
-  traits: Record<string, unknown> | undefined
-): Promise<FlexibleAssetField[]> {
-  const read = await loadFlexibleAssetFields(client, typeId);
-  if (!read.cached || unknownTraitKeys(traits, read.value).length === 0) return read.value;
-  return refreshFlexibleAssetFields(client, typeId);
-}
 
 /** A tool error result for a flexible asset write. Nothing has been sent to IT Glue. */
 function writeRefused(message: string): CallToolResult {
@@ -4441,9 +4428,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const raw = await client.getRaw(`/flexible_assets/${id}`);
         const { traits, ...rest } = raw.attributes ?? {};
         const stored = traits as Record<string, unknown> | undefined;
-        // A stored key the cached fields do not know means the type changed since they were
-        // cached (a new field could be a Password field): read the fields afresh.
-        const fields = await fieldsCoveringTraits(client, typeIdOfAsset(raw), stored);
+        // Password redaction depends on each field's current kind, and cached fields could be
+        // out of date (a field replaced by a Password field under the same key): this read
+        // always takes the fields afresh, and refreshes the cache with them.
+        const fields = await refreshFlexibleAssetFields(client, typeIdOfAsset(raw));
         const stale = staleSelectValues(stored, fields);
         const asset = {
           ...deserializeResource({ ...raw, attributes: rest }),

@@ -376,7 +376,7 @@ Once configured, you can ask Claude:
 
 The server keeps three lookups in memory, per IT Glue endpoint and credential (keyed by a sha256, never the key itself):
 
-- **Flexible asset type fields**, for 1 hour. `create_flexible_asset`, `update_flexible_asset`, `get_flexible_asset`, `list_flexible_asset_fields` and `get_flexible_asset_type` (when IT Glue does not side-load the fields) read them from the cache. If cached fields do not match the type (a write refused for an unknown or changed field, IT Glue answering 422 about a field, or a stored trait the cached list does not have), the fields are read again and the call is retried once. Nothing has been written at that point.
+- **Flexible asset type fields**, for 1 hour. `create_flexible_asset`, `update_flexible_asset`, `list_flexible_asset_fields` and `get_flexible_asset_type` (when IT Glue does not side-load the fields) read them from the cache. `get_flexible_asset` always reads them afresh (Password redaction depends on each field's current kind) and refreshes the cache. If cached fields do not match the type (a write refused for an unknown or changed field, IT Glue answering 422 about a field, or a stored trait the cached list does not have), the fields are read again and the call is retried once. Nothing has been written at that point.
 - **The organization listing** that `search_organizations` walks when an exact name finds nothing, for 10 minutes. The exact-name query is still sent on every search.
 - **The unfiltered `list_flexible_asset_types` page**, for 1 hour, when it holds every type.
 
