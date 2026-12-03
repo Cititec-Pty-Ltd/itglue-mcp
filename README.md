@@ -54,6 +54,7 @@ Copy [`.env.example`](.env.example) and set the variables below. Leave `CONDUIT_
 | `ITGLUE_JWT` | A user-session JWT used as an optional **fallback** for document-folder operations on tenants whose API key cannot access the Document Folders resource yet. See [JWT fallback for document-folder operations](#jwt-fallback-for-document-folder-operations). | No |
 | `ITGLUE_REGION` | API region: `us`, `eu`, or `au` (default: `us`) | No |
 | `ITGLUE_BASE_URL` | Override the IT Glue API base URL (advanced) | No |
+| `ITGLUE_PSA_INTEGRATION_TYPE` | PSA type sent with a `psa_id` filter when the call does not name one: `manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa`, `vorex`, `halo` or `syncro` (default: `autotask`). See [PSA ID filters](#psa-id-filters). | No |
 | `MCP_TRANSPORT` | Transport: `stdio` (local) or `http` (remote). Defaults to `stdio` when run via `npx`/`node`, and to `http` in the Docker image. | No |
 | `MCP_HTTP_PORT` | Port for HTTP transport (default: `8080`) | No |
 | `MCP_HTTP_HOST` | Bind address when a real `CONDUIT_S2S_SECRET` is set. Unset keeps `0.0.0.0`, the historical container bind. The image and Compose set `0.0.0.0` inside the container. | No |
@@ -110,16 +111,26 @@ If you do need the JWT fallback, provide it in whichever way matches your deploy
 
 > **Expiry:** IT Glue JWTs are short-lived (~2 hours). A JWT placed in `ITGLUE_JWT` on a long-running container will go stale and the JWT fallback will start failing until it is refreshed. Interactive clients are simply re-prompted on expiry. API-key operations are unaffected.
 
+### PSA ID filters
+
+`search_organizations`, `search_configurations` and `search_locations` take a `psa_id`: the record's ID in your PSA (for example an Autotask company ID). IT Glue only accepts `filter[psa_id]` together with `filter[psa_integration_type]` and answers HTTP 422 otherwise, so these tools always send both. The PSA type is, in order:
+
+1. the `psa_integration_type` argument of the call (`manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa`, `vorex`, `halo` or `syncro`);
+2. the server's `ITGLUE_PSA_INTEGRATION_TYPE` setting;
+3. `autotask`.
+
+Any other value is refused before a request is sent. `psa_integration_type` on its own, without `psa_id`, sends no PSA filter.
+
 ## Available Tools
 
 ### Organizations
 
-- **search_organizations** - Search for organizations with optional filtering by name, type, status, or PSA ID
+- **search_organizations** - Search for organizations with optional filtering by name, type, status, or PSA ID (see [PSA ID filters](#psa-id-filters))
 - **get_organization** - Get a specific organization by ID
 
 ### Configurations (Devices/Assets)
 
-- **search_configurations** - Search for configurations with filtering by organization, name, type, status, serial number, RMM ID, or PSA ID
+- **search_configurations** - Search for configurations with filtering by organization, name, type, status, serial number, RMM ID, or PSA ID (see [PSA ID filters](#psa-id-filters))
 - **get_configuration** - Get a specific configuration by ID
 - **archive_configuration** - Archive a configuration (soft delete — hides it from normal views but keeps it recoverable). Reversible with `unarchive_configuration`. Configurations synced from a PSA/RMM integration (`psaIntegration: enabled` / `syncActive: true`) may be restored or updated by the next sync, so tidy up the source system (Autotask / Datto RMM) first
 - **unarchive_configuration** - Restore a previously archived configuration so it appears in normal views again
@@ -128,7 +139,7 @@ If you do need the JWT fallback, provide it in whichever way matches your deploy
 
 ### Locations (Addresses/Sites)
 
-- **search_locations** - Search an organization's locations (built-in address/site records), filtering by organization, name, city, region, or country. Results include the address fields and phone number.
+- **search_locations** - Search an organization's locations (built-in address/site records), filtering by organization, name, city, region, country, or PSA ID (see [PSA ID filters](#psa-id-filters)). Results include the address fields and phone number.
 - **get_location** - Get a specific location by ID, including its full address and phone number
 - **create_location** - Create a new location for an organization (requires `name`, typically `country_id`)
 - **update_location** - Update an existing location; only the fields you supply are changed
