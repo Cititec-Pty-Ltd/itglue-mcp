@@ -2581,7 +2581,9 @@ describe("Core tools (round-trip)", () => {
           configuration_status_id: 6,
           serial_number: "ABC123",
           rmm_id: "rmm-1",
+          rmm_integration_type: "atera",
           psa_id: "psa-1",
+          psa_integration_type: "manage",
         },
       });
 
@@ -2592,7 +2594,9 @@ describe("Core tools (round-trip)", () => {
       expect(url).toContain("filter[configuration-status-id]=6");
       expect(url).toContain("filter[serial-number]=ABC123");
       expect(url).toContain("filter[rmm-id]=rmm-1");
+      expect(url).toContain("filter[rmm-integration-type]=atera");
       expect(url).toContain("filter[psa-id]=psa-1");
+      expect(url).toContain("filter[psa-integration-type]=manage");
     });
 
     // unscopedSearchNote() is wired into search_configurations as well as

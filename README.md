@@ -54,7 +54,8 @@ Copy [`.env.example`](.env.example) and set the variables below. Leave `CONDUIT_
 | `ITGLUE_JWT` | A user-session JWT used as an optional **fallback** for document-folder operations on tenants whose API key cannot access the Document Folders resource yet. See [JWT fallback for document-folder operations](#jwt-fallback-for-document-folder-operations). | No |
 | `ITGLUE_REGION` | API region: `us`, `eu`, or `au` (default: `us`) | No |
 | `ITGLUE_BASE_URL` | Override the IT Glue API base URL (advanced) | No |
-| `ITGLUE_PSA_INTEGRATION_TYPE` | PSA type sent with a `psa_id` filter when the call does not name one: `manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa`, `vorex`, `halo` or `syncro` (default: `autotask`). See [PSA ID filters](#psa-id-filters). | No |
+| `ITGLUE_PSA_INTEGRATION_TYPE` | PSA type sent with a `psa_id` filter when the call does not name one: `manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa` or `vorex` (default: `autotask`). See [PSA ID filters](#psa-id-filters). | No |
+| `ITGLUE_RMM_INTEGRATION_TYPE` | RMM type sent with an `rmm_id` filter when the call does not name one: `addigy`, `aem`, `atera`, `auvik`, `managed-workplace`, `continuum`, `jamf-pro`, `kaseya-vsa`, `automate`, `log-me-in`, `msp-rmm`, `meraki`, `msp-n-central`, `ninja-rmm`, `panorama9`, `pulseway-rmm`, `syncro`, `watchman-monitoring`, `office365` or `vsa-x`. No default: without it, `search_configurations` with `rmm_id` and no `rmm_integration_type` is refused. See [RMM ID filter](#rmm-id-filter). | No |
 | `MCP_TRANSPORT` | Transport: `stdio` (local) or `http` (remote). Defaults to `stdio` when run via `npx`/`node`, and to `http` in the Docker image. | No |
 | `MCP_HTTP_PORT` | Port for HTTP transport (default: `8080`) | No |
 | `MCP_HTTP_HOST` | Bind address when a real `CONDUIT_S2S_SECRET` is set. Unset keeps `0.0.0.0`, the historical container bind. The image and Compose set `0.0.0.0` inside the container. | No |
@@ -115,11 +116,15 @@ If you do need the JWT fallback, provide it in whichever way matches your deploy
 
 `search_organizations`, `search_configurations` and `search_locations` take a `psa_id`: the record's ID in your PSA (for example an Autotask company ID). IT Glue only accepts `filter[psa_id]` together with `filter[psa_integration_type]` and answers HTTP 422 otherwise, so these tools always send both. The PSA type is, in order:
 
-1. the `psa_integration_type` argument of the call (`manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa`, `vorex`, `halo` or `syncro`);
+1. the `psa_integration_type` argument of the call (`manage`, `autotask`, `tigerpaw`, `kaseya-bms`, `pulseway-psa` or `vorex`);
 2. the server's `ITGLUE_PSA_INTEGRATION_TYPE` setting;
 3. `autotask`.
 
 Any other value is refused before a request is sent. `psa_integration_type` on its own, without `psa_id`, sends no PSA filter.
+
+### RMM ID filter
+
+`search_configurations` also takes an `rmm_id`: the device's ID in your RMM. IT Glue only accepts `filter[rmm_id]` together with `filter[rmm_integration_type]`, so both are always sent. The RMM type is the call's `rmm_integration_type` (`addigy`, `aem`, `atera`, `auvik`, `managed-workplace`, `continuum`, `jamf-pro`, `kaseya-vsa`, `automate`, `log-me-in`, `msp-rmm`, `meraki`, `msp-n-central`, `ninja-rmm`, `panorama9`, `pulseway-rmm`, `syncro`, `watchman-monitoring`, `office365` or `vsa-x`), else the server's `ITGLUE_RMM_INTEGRATION_TYPE` setting. IT Glue's API docs name no value for Datto RMM, so there is no built-in default: with neither, the call is refused with an error that asks for the type. Any value outside the list is refused before a request is sent.
 
 ## Available Tools
 
@@ -130,7 +135,7 @@ Any other value is refused before a request is sent. `psa_integration_type` on i
 
 ### Configurations (Devices/Assets)
 
-- **search_configurations** - Search for configurations with filtering by organization, name, type, status, serial number, RMM ID, or PSA ID (see [PSA ID filters](#psa-id-filters))
+- **search_configurations** - Search for configurations with filtering by organization, name, type, status, serial number, RMM ID (see [RMM ID filter](#rmm-id-filter)), or PSA ID (see [PSA ID filters](#psa-id-filters))
 - **get_configuration** - Get a specific configuration by ID
 - **archive_configuration** - Archive a configuration (soft delete — hides it from normal views but keeps it recoverable). Reversible with `unarchive_configuration`. Configurations synced from a PSA/RMM integration (`psaIntegration: enabled` / `syncActive: true`) may be restored or updated by the next sync, so tidy up the source system (Autotask / Datto RMM) first
 - **unarchive_configuration** - Restore a previously archived configuration so it appears in normal views again
