@@ -54,6 +54,17 @@
 
 - A rate-limited read (a GET that gets HTTP 429, or a 503 with `Retry-After`) is now retried once when IT Glue sends a `Retry-After` of at most 10 s, after waiting that long. Every attempt gets its own 60 s timeout (requests previously had none). With no `Retry-After`, or a longer one, the error is returned at once (no invented backoff), and `ITGlueRateLimitError.retryAfterSeconds` holds the same N as the message (at least 1). When the wait would be longer, the error keeps the `IT Glue API error (429)` prefix and says how long to wait (`Try again in N s.`, 60 s when IT Glue gives no `Retry-After`). Writes (POST, PATCH, DELETE) are never replayed, because IT Glue does not document that a rate-limited or unavailable write had no effect: they fail at once with the wait in the error. A 503 that carries `Retry-After` keeps it in the error (`IT Glue API error (503): Try again in N s.`).
 
+- **`get_document` showed the assistant only the document's title.** Since the SEP-1865
+  content/structuredContent split, its text content was `Retrieved document "<name>".` and the
+  document itself sat only in `structuredContent`, which assistants such as Claude don't read. This
+  is the same failure WYREAI-527 fixed for `autotask_get_ticket_details`.
+  - The text now has that summary line followed by the document record as JSON. The UI-only
+    `_card` is left out: its sections are a preview of the same body.
+  - When IT Glue doesn't embed the body, the text says to call `list_document_sections`.
+  - Because the body is back in the text, the untrusted-content boundary wraps it again; it had been
+    wrapping only the title.
+  - `structuredContent` and the card are unchanged.
+
 - **The HTTP transport no longer exits on a malformed request (WYREAI-741).** The request
   target was parsed against the client-supplied `Host` header, and a value that does not parse
   (or a target such as `//`) threw inside the request listener before authentication. The
