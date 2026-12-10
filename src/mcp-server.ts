@@ -1575,6 +1575,42 @@ async function walkNameFallbackListing(
 }
 
 /**
+ * Page arguments for the lookup list tools (list_configuration_types and the like): page_size
+ * 1-1000 (default 50) and page_number from 1 (default 1).
+ */
+export function lookupPage(
+  args: Record<string, unknown> | undefined
+): { size: number; number: number } | { error: string } {
+  const size = args?.page_size === undefined ? 50 : positiveInteger(args.page_size);
+  if (size === undefined || size > 1000) return { error: "page_size must be an integer from 1 to 1000" };
+  const number = args?.page_number === undefined ? 1 : positiveInteger(args.page_number);
+  if (number === undefined) return { error: "page_number must be a positive integer" };
+  return { size, number };
+}
+
+/** One lookup record as the list tools return it: id and name, plus manufacturer_id for a model. */
+export function compactLookupRecord(record: unknown): Record<string, unknown> {
+  const r = (record ?? {}) as Record<string, unknown>;
+  const compact: Record<string, unknown> = { id: r.id, name: r.name };
+  if (r.manufacturerId !== undefined) compact.manufacturer_id = r.manufacturerId;
+  return compact;
+}
+
+/** Note on a lookup result that came from the client-side substring match. */
+function lookupNameNote(resource: string, name: string, noServerFilter: boolean, capped: boolean): string {
+  return (
+    (noServerFilter
+      ? `NOTE: IT Glue has no name filter for ${resource}, so "${name}" was matched here`
+      : `NOTE: IT Glue's filter[name] found no ${resource} named exactly "${name}", so this result comes from a match`) +
+    ` by case-insensitive substring over the listing.` +
+    (capped
+      ? ` The listing was capped at ${NAME_FALLBACK_MAX_PAGES * NAME_FALLBACK_PAGE_SIZE} records, so there may be ` +
+        `further matches; pass manufacturer_id or a longer name to narrow it.`
+      : "")
+  );
+}
+
+/**
  * Advisory note attached when {@link searchByNameWithFallback} produced the
  * result, so the model doesn't mistake a client-side substring match (and a
  * possibly-capped one) for IT Glue's own search.
@@ -3113,6 +3149,47 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
               type: "string",
               description: "expiration_date, id, organization_id, created_at or updated_at (prefix - for descending)",
             },
+          },
+          required: [],
+        },
+      },
+      // Lookups for configuration records: type, status, manufacturer and model IDs
+      ...(["configuration_types", "configuration_statuses", "manufacturers"] as const).map((resource) => {
+        const label = resource.replace(/_/g, " ");
+        return {
+          name: `list_${resource}`,
+          description:
+            `List IT Glue ${label} as compact id and name pairs. Use it to find the ID to pass to ` +
+            `search_configurations, create_configuration or update_configuration without reading ` +
+            `configurations. name matches IT Glue's filter[name]; when that finds nothing, the full ` +
+            `list is matched by case-insensitive substring instead (the result then says so).`,
+          annotations: { title: `List ${label}`, readOnlyHint: true, openWorldHint: true },
+          inputSchema: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Name to look for (exact first, then partial)" },
+              page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+              page_number: { type: "number", description: "Page number (default 1)" },
+            },
+            required: [] as string[],
+          },
+        };
+      }),
+      {
+        name: "list_models",
+        description:
+          "List IT Glue models as compact id, name and manufacturer_id, usually for one manufacturer " +
+          "(manufacturer_id from list_manufacturers). Use it to fill in model_id on create_configuration " +
+          "or update_configuration. IT Glue has no name filter for models, so name is matched here by " +
+          "case-insensitive substring over the listing (capped at 5000 models; the result says so).",
+        annotations: { title: "List models", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            manufacturer_id: { type: "number", description: "Only this manufacturer's models" },
+            name: { type: "string", description: "Part of the model name (case-insensitive)" },
+            page_size: { type: "number", description: "Results per page (max 1000, default 50)" },
+            page_number: { type: "number", description: "Page number (default 1)" },
           },
           required: [],
         },
@@ -4761,6 +4838,44 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
+      }
+
+      case "list_configuration_types":
+      case "list_configuration_statuses":
+      case "list_manufacturers":
+      case "list_models": {
+        const page = lookupPage(args);
+        if ("error" in page) return { content: [{ type: "text", text: `Error: ${page.error}` }], isError: true };
+        let path = `/${name.slice("list_".length)}`;
+        if (name === "list_models" && args?.manufacturer_id !== undefined) {
+          const manufacturerId = positiveInteger(args.manufacturer_id);
+          if (manufacturerId === undefined) {
+            return { content: [{ type: "text", text: "Error: manufacturer_id must be a positive integer" }], isError: true };
+          }
+          path = `/manufacturers/${manufacturerId}/relationships/models`;
+        }
+        const lookupName = typeof args?.name === "string" && args.name.trim() !== "" ? args.name.trim() : undefined;
+        const fetchPage = (p: { size: number; number: number }, filter?: Record<string, unknown>) =>
+          client.request<Record<string, unknown>>(path, { ...(filter ? { filter } : {}), sort: "name", page: p });
+
+        let result: { data: unknown[]; meta: PaginationMeta };
+        let note: string | null = null;
+        if (!lookupName) {
+          result = await fetchPage(page);
+        } else {
+          // Models have no filter[name]; the other three match it, but may do so exactly.
+          const filtered = name === "list_models" ? null : await fetchPage(page, { name: lookupName });
+          if (filtered && filtered.data.length > 0 && !nameFilterWasIgnored(filtered.data, lookupName)) {
+            result = filtered;
+          } else {
+            const fallback = await searchByNameWithFallback((p) => fetchPage(p), lookupName, page);
+            result = { data: fallback.data, meta: fallback.meta };
+            note = lookupNameNote(name.slice("list_".length).replace(/_/g, " "), lookupName, name === "list_models", fallback.capped);
+          }
+        }
+        const compact = { data: result.data.map(compactLookupRecord), meta: result.meta };
+        const text = [note, JSON.stringify(compact, null, 2)].filter(Boolean).join("\n\n");
+        return { content: [{ type: "text", text }] };
       }
 
       case "search_user_metrics": {
