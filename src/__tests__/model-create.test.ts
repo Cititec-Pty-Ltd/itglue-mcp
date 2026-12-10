@@ -188,6 +188,49 @@ describe("check_model", () => {
   });
 });
 
+describe("a listing too long to check in full (fails closed)", () => {
+  const fivePages = (type: string) => {
+    for (let i = 0; i < 5; i++) fetchMock.mockResolvedValueOnce(json(listing(type, [{ id: 1000 + i, name: `Other ${i}` }], i + 2)));
+  };
+
+  it("create_model refuses when the model list is longer than 5000 records and no match was read", async () => {
+    fetchMock.mockResolvedValueOnce(json(MAKER));
+    fivePages("models");
+    const result = (await (await connect()).callTool({ name: "create_model", arguments: { manufacturer_id: 300, name: "Model X200" } })) as ToolResult;
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("duplicate check could not finish");
+    expect(text(result)).toContain("Nothing was created");
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(fetchMock.mock.calls.every(([, init]) => (init as RequestInit).method === "GET")).toBe(true);
+  });
+
+  it("check_model says canCreate false, with no existing record, when the list is capped", async () => {
+    fetchMock.mockResolvedValueOnce(json(MAKER));
+    fivePages("models");
+    const result = await (await connect()).callTool({ name: "check_model", arguments: { manufacturer_id: 300, name: "Model X200" } });
+    const { data } = payload(result);
+    expect(data).toMatchObject({ canCreate: false, existing: null });
+    expect(data.problems[0]).toContain("more than 5000 records");
+  });
+
+  it("a match inside the capped listing is still returned as the existing model", async () => {
+    fetchMock.mockResolvedValueOnce(json(MAKER));
+    fetchMock.mockResolvedValueOnce(json(listing("models", [{ id: 77, name: "Model X200" }], 2)));
+    for (let i = 1; i < 5; i++) fetchMock.mockResolvedValueOnce(json(listing("models", [{ id: 1000 + i, name: `Other ${i}` }], i + 2)));
+    const result = await (await connect()).callTool({ name: "create_model", arguments: { manufacturer_id: 300, name: "model x200" } });
+    expect(payload(result)).toMatchObject({ created: false, data: { id: "77" } });
+  });
+
+  it("create_manufacturer refuses when the filter misses and the manufacturer list is capped", async () => {
+    fetchMock.mockResolvedValueOnce(json(listing("manufacturers", [])));
+    fivePages("manufacturers");
+    const result = (await (await connect()).callTool({ name: "create_manufacturer", arguments: { name: "New Maker" } })) as ToolResult;
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("duplicate check could not finish");
+    expect(fetchMock.mock.calls.every(([, init]) => (init as RequestInit).method === "GET")).toBe(true);
+  });
+});
+
 describe("create_manufacturer", () => {
   it("checks by filter[name] and the full list, then POSTs /manufacturers", async () => {
     fetchMock

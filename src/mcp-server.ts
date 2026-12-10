@@ -1634,7 +1634,8 @@ export function sameNameRecords(records: unknown[], name: string): Array<Record<
 /**
  * Result of check_model / check_manufacturer, and the duplicate check create_model /
  * create_manufacturer run first. canCreate is false when a record with the same name already
- * exists (existing names it) or the manufacturer of a model does not exist; problems says why, in
+ * exists (existing names it), the manufacturer of a model does not exist, or the listing was too
+ * long to check in full (more than 5000 records: fails closed); problems says why, in
  * IDs only (names are IT Glue free text, and a host may put problems into an error message).
  */
 export interface LookupCreateCheck {
@@ -1644,12 +1645,27 @@ export interface LookupCreateCheck {
   manufacturer_id?: number;
   existing: Record<string, unknown> | null;
   problems: string[];
-  note?: string;
 }
 
-const CHECK_CAPPED_NOTE =
-  `Only the first ${NAME_FALLBACK_MAX_PAGES * NAME_FALLBACK_PAGE_SIZE} records were compared ` +
-  `(the listing is longer), so a record with this name may still exist further on.`;
+/**
+ * The check could not read the whole listing (over NAME_FALLBACK_MAX_PAGES pages) and found no
+ * match in what it read: refuse rather than risk a duplicate further on (fails closed).
+ */
+function cappedCheck(
+  base: Pick<LookupCreateCheck, "resource" | "name" | "manufacturer_id">,
+  what: string
+): LookupCreateCheck {
+  return {
+    ...base,
+    canCreate: false,
+    existing: null,
+    problems: [
+      `The duplicate check could not finish: ${what} has more than ` +
+        `${NAME_FALLBACK_MAX_PAGES * NAME_FALLBACK_PAGE_SIZE} records, and a record with this name may exist ` +
+        `past the ones read. Nothing can be created through this tool; create it in IT Glue after checking there.`,
+    ],
+  };
+}
 
 /** Is there already a model with this name under the manufacturer (and does the manufacturer exist)? */
 export async function checkModelCreate(
@@ -1691,7 +1707,8 @@ export async function checkModelCreate(
       ],
     };
   }
-  return { ...base, canCreate: true, existing: null, problems: [], ...(listing.capped ? { note: CHECK_CAPPED_NOTE } : {}) };
+  if (listing.capped) return cappedCheck(base, `manufacturer ${manufacturerId}'s model list`);
+  return { ...base, canCreate: true, existing: null, problems: [] };
 }
 
 /** Is there already a manufacturer with this name? filter[name] first, then the whole listing. */
@@ -1719,7 +1736,8 @@ export async function checkManufacturerCreate(client: ITGlueClient, name: string
       ],
     };
   }
-  return { ...base, canCreate: true, existing: null, problems: [], ...(capped ? { note: CHECK_CAPPED_NOTE } : {}) };
+  if (capped) return cappedCheck(base, "the manufacturer list");
+  return { ...base, canCreate: true, existing: null, problems: [] };
 }
 
 /** Note on a lookup result that came from the client-side substring match. */
@@ -3326,7 +3344,8 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
           "Check, without creating anything, whether create_model would create a model: takes the same " +
           "manufacturer_id and name. Returns data.canCreate, and when it is false data.existing (the model " +
           "that already has this name under the manufacturer, compared case-insensitively, as id, name and " +
-          "manufacturer_id) or a missing manufacturer, with the reason in data.problems.",
+          "manufacturer_id), a missing manufacturer, or a model list too long to check in full (over 5000 " +
+          "records, so the create is refused rather than risk a duplicate), with the reason in data.problems.",
         annotations: { title: "Check model", readOnlyHint: true, openWorldHint: true },
         inputSchema: {
           type: "object",
@@ -5130,7 +5149,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (name === "check_manufacturer") {
           return { content: [{ type: "text", text: JSON.stringify({ data: check }, null, 2) }] };
         }
-        if (!check.canCreate && check.existing) {
+        if (!check.canCreate) {
+          if (!check.existing) return argumentError(`${check.problems.join(" ")} Nothing was created.`);
           return {
             content: [
               {
