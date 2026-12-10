@@ -1596,6 +1596,132 @@ export function compactLookupRecord(record: unknown): Record<string, unknown> {
   return compact;
 }
 
+/** Longest manufacturer or model name create_manufacturer / create_model accept. */
+export const LOOKUP_NAME_MAX_LENGTH = 255;
+
+/**
+ * A manufacturer or model name as it is compared for duplicates: trimmed, runs of whitespace
+ * made one space, lower case ("  Apeos  c4570 " and "APEOS C4570" are the same model).
+ */
+export function lookupNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** The name argument of a create/check tool, trimmed with whitespace runs collapsed, or an error. */
+export function lookupCreateName(value: unknown): { name: string } | { error: string } {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { error: "name is required and must be a non-empty string" };
+  }
+  const name = value.trim().replace(/\s+/g, " ");
+  if (name.length > LOOKUP_NAME_MAX_LENGTH) {
+    return { error: `name must be at most ${LOOKUP_NAME_MAX_LENGTH} characters (got ${name.length})` };
+  }
+  return { name };
+}
+
+/**
+ * Records in a listing whose name is the same as `name` once both are compared with
+ * {@link lookupNameKey} (case-insensitive, whitespace-insensitive, whole name).
+ */
+export function sameNameRecords(records: unknown[], name: string): Array<Record<string, unknown>> {
+  const key = lookupNameKey(name);
+  return records.filter((r): r is Record<string, unknown> => {
+    const n = (r as { name?: unknown } | null)?.name;
+    return typeof n === "string" && lookupNameKey(n) === key;
+  });
+}
+
+/**
+ * Result of check_model / check_manufacturer, and the duplicate check create_model /
+ * create_manufacturer run first. canCreate is false when a record with the same name already
+ * exists (existing names it) or the manufacturer of a model does not exist; problems says why, in
+ * IDs only (names are IT Glue free text, and a host may put problems into an error message).
+ */
+export interface LookupCreateCheck {
+  canCreate: boolean;
+  resource: "model" | "manufacturer";
+  name: string;
+  manufacturer_id?: number;
+  existing: Record<string, unknown> | null;
+  problems: string[];
+  note?: string;
+}
+
+const CHECK_CAPPED_NOTE =
+  `Only the first ${NAME_FALLBACK_MAX_PAGES * NAME_FALLBACK_PAGE_SIZE} records were compared ` +
+  `(the listing is longer), so a record with this name may still exist further on.`;
+
+/** Is there already a model with this name under the manufacturer (and does the manufacturer exist)? */
+export async function checkModelCreate(
+  client: ITGlueClient,
+  manufacturerId: number,
+  name: string
+): Promise<LookupCreateCheck> {
+  const base = { resource: "model" as const, name, manufacturer_id: manufacturerId };
+  try {
+    await client.get(`/manufacturers/${manufacturerId}`);
+  } catch (err) {
+    if (apiErrorStatus(err) !== 404) throw err;
+    return {
+      ...base,
+      canCreate: false,
+      existing: null,
+      problems: [
+        `IT Glue has no manufacturer ${manufacturerId} (404). Find the manufacturer with list_manufacturers, ` +
+          `or create it first with create_manufacturer.`,
+      ],
+    };
+  }
+  const listing = await walkNameFallbackListing((p) =>
+    client.request<Record<string, unknown>>(`/manufacturers/${manufacturerId}/relationships/models`, {
+      sort: "name",
+      page: p,
+    })
+  );
+  const matches = sameNameRecords(listing.items, name);
+  if (matches.length > 0) {
+    const existing = compactLookupRecord(matches[0]);
+    return {
+      ...base,
+      canCreate: false,
+      existing,
+      problems: [
+        `Manufacturer ${manufacturerId} already has a model with this name (model_id ${String(existing.id)}, ` +
+          `compared case-insensitively). No create is needed: use model_id ${String(existing.id)}.`,
+      ],
+    };
+  }
+  return { ...base, canCreate: true, existing: null, problems: [], ...(listing.capped ? { note: CHECK_CAPPED_NOTE } : {}) };
+}
+
+/** Is there already a manufacturer with this name? filter[name] first, then the whole listing. */
+export async function checkManufacturerCreate(client: ITGlueClient, name: string): Promise<LookupCreateCheck> {
+  const base = { resource: "manufacturer" as const, name };
+  const fetchPage = (p: { size: number; number: number }, filter?: Record<string, unknown>) =>
+    client.request<Record<string, unknown>>("/manufacturers", { ...(filter ? { filter } : {}), sort: "name", page: p });
+  let matches = sameNameRecords((await fetchPage({ size: 100, number: 1 }, { name })).data, name);
+  let capped = false;
+  if (matches.length === 0) {
+    // filter[name] may be exact and case-sensitive, or ignored: compare against the whole list.
+    const listing = await walkNameFallbackListing((p) => fetchPage(p));
+    matches = sameNameRecords(listing.items, name);
+    capped = listing.capped;
+  }
+  if (matches.length > 0) {
+    const existing = compactLookupRecord(matches[0]);
+    return {
+      ...base,
+      canCreate: false,
+      existing,
+      problems: [
+        `A manufacturer with this name already exists (manufacturer_id ${String(existing.id)}, compared ` +
+          `case-insensitively). No create is needed: use manufacturer_id ${String(existing.id)}.`,
+      ],
+    };
+  }
+  return { ...base, canCreate: true, existing: null, problems: [], ...(capped ? { note: CHECK_CAPPED_NOTE } : {}) };
+}
+
 /** Note on a lookup result that came from the client-side substring match. */
 function lookupNameNote(resource: string, name: string, noServerFilter: boolean, capped: boolean): string {
   return (
@@ -3192,6 +3318,85 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             page_number: { type: "number", description: "Page number (default 1)" },
           },
           required: [],
+        },
+      },
+      {
+        name: "check_model",
+        description:
+          "Check, without creating anything, whether create_model would create a model: takes the same " +
+          "manufacturer_id and name. Returns data.canCreate, and when it is false data.existing (the model " +
+          "that already has this name under the manufacturer, compared case-insensitively, as id, name and " +
+          "manufacturer_id) or a missing manufacturer, with the reason in data.problems.",
+        annotations: { title: "Check model", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            manufacturer_id: { type: "number", description: "Manufacturer ID (from list_manufacturers)" },
+            name: { type: "string", description: "Model name, as create_model would get it" },
+          },
+          required: ["manufacturer_id", "name"],
+        },
+      },
+      {
+        name: "create_model",
+        description:
+          "Create a model under a manufacturer in IT Glue (for example a printer model read from the device), " +
+          "so configurations can be given its model_id. Requires manufacturer_id (from list_manufacturers) " +
+          "and name. Checks first: when the manufacturer already has a model with the same name " +
+          "(case-insensitive, extra spaces ignored), nothing is created and that model is returned with " +
+          "created: false; call check_model to see this before asking for the create. Returns the model as " +
+          "id, name and manufacturer_id, like list_models.",
+        annotations: {
+          title: "Create model",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            manufacturer_id: { type: "number", description: "Manufacturer ID (from list_manufacturers)" },
+            name: { type: "string", description: `Model name, as the manufacturer writes it (max ${LOOKUP_NAME_MAX_LENGTH} characters)` },
+          },
+          required: ["manufacturer_id", "name"],
+        },
+      },
+      {
+        name: "check_manufacturer",
+        description:
+          "Check, without creating anything, whether create_manufacturer would create a manufacturer: takes " +
+          "the same name. Returns data.canCreate, and when it is false data.existing (the manufacturer that " +
+          "already has this name, compared case-insensitively, as id and name), with the reason in data.problems.",
+        annotations: { title: "Check manufacturer", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "Manufacturer name, as create_manufacturer would get it" },
+          },
+          required: ["name"],
+        },
+      },
+      {
+        name: "create_manufacturer",
+        description:
+          "Create a manufacturer in IT Glue, for a maker that list_manufacturers does not have. Requires name. " +
+          "Checks first: when a manufacturer with the same name exists (case-insensitive, extra spaces " +
+          "ignored), nothing is created and it is returned with created: false; call check_manufacturer to " +
+          "see this before asking for the create. Returns the manufacturer as id and name, like list_manufacturers.",
+        annotations: {
+          title: "Create manufacturer",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: `Manufacturer name (max ${LOOKUP_NAME_MAX_LENGTH} characters)` },
+          },
+          required: ["name"],
         },
       },
       // User metrics
@@ -4876,6 +5081,74 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const compact = { data: result.data.map(compactLookupRecord), meta: result.meta };
         const text = [note, JSON.stringify(compact, null, 2)].filter(Boolean).join("\n\n");
         return { content: [{ type: "text", text }] };
+      }
+
+      case "check_model":
+      case "create_model": {
+        const ids = pathIds(args, ["manufacturer_id"] as const);
+        if ("bad" in ids) return badIdError(ids.bad);
+        const modelName = lookupCreateName(args?.name);
+        if ("error" in modelName) return argumentError(modelName.error);
+        const manufacturerId = ids.ids.manufacturer_id;
+        const check = await checkModelCreate(client, manufacturerId, modelName.name);
+        if (name === "check_model") {
+          return { content: [{ type: "text", text: JSON.stringify({ data: check }, null, 2) }] };
+        }
+        if (!check.canCreate) {
+          if (!check.existing) return argumentError(`${check.problems.join(" ")} Nothing was created.`);
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  `No create needed: manufacturer ${manufacturerId} already has this model (model_id ` +
+                  `${String(check.existing.id)}). Nothing was created.\n\n` +
+                  JSON.stringify({ created: false, data: check.existing }, null, 2),
+              },
+            ],
+          };
+        }
+        const createdModel = await client.post<Record<string, unknown>>(
+          `/manufacturers/${manufacturerId}/relationships/models`,
+          { data: { type: "models", attributes: { name: modelName.name, manufacturer_id: manufacturerId } } }
+        );
+        const model = compactLookupRecord(createdModel);
+        if (model.manufacturer_id === undefined) model.manufacturer_id = manufacturerId;
+        const wrongMaker = String(model.manufacturer_id) !== String(manufacturerId)
+          ? `Note: IT Glue returned manufacturer_id ${String(model.manufacturer_id)}, not ${manufacturerId}; check the model.\n\n`
+          : "";
+        return {
+          content: [{ type: "text", text: wrongMaker + JSON.stringify({ created: true, data: model }, null, 2) }],
+        };
+      }
+
+      case "check_manufacturer":
+      case "create_manufacturer": {
+        const makerName = lookupCreateName(args?.name);
+        if ("error" in makerName) return argumentError(makerName.error);
+        const check = await checkManufacturerCreate(client, makerName.name);
+        if (name === "check_manufacturer") {
+          return { content: [{ type: "text", text: JSON.stringify({ data: check }, null, 2) }] };
+        }
+        if (!check.canCreate && check.existing) {
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  `No create needed: this manufacturer already exists (manufacturer_id ${String(check.existing.id)}). ` +
+                  `Nothing was created.\n\n` +
+                  JSON.stringify({ created: false, data: check.existing }, null, 2),
+              },
+            ],
+          };
+        }
+        const createdMaker = await client.post<Record<string, unknown>>("/manufacturers", {
+          data: { type: "manufacturers", attributes: { name: makerName.name } },
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ created: true, data: compactLookupRecord(createdMaker) }, null, 2) }],
+        };
       }
 
       case "search_user_metrics": {

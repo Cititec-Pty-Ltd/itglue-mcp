@@ -73,6 +73,8 @@ const WRITE_TOOLS = [
   "unarchive_configuration",
   "update_configuration",
   "create_configuration",
+  "create_model",
+  "create_manufacturer",
   "archive_password",
   "unarchive_password",
   "create_flexible_asset",
@@ -90,7 +92,7 @@ describe("write tool annotations", () => {
     const { tools } = await (await connect()).listTools();
     const others = tools.filter((t) => t.annotations?.readOnlyHint !== false).map((t) => t.name);
     for (const name of others) {
-      expect(name).toMatch(/^(search_|get_|list_|itglue_health_check$)/);
+      expect(name).toMatch(/^(search_|get_|list_|check_|itglue_health_check$)/);
     }
   });
 
@@ -101,7 +103,7 @@ describe("write tool annotations", () => {
       "archive_configuration", "archive_password", "update_document_section", "update_configuration"]) {
       expect(destructive(n), n).toBe(true);
     }
-    for (const n of ["unarchive_document", "unarchive_configuration", "unarchive_password", "create_document", "create_configuration",
+    for (const n of ["unarchive_document", "unarchive_configuration", "unarchive_password", "create_document", "create_configuration", "create_model", "create_manufacturer",
       "create_document_section", "create_attachment", "publish_document"]) {
       expect(destructive(n), n).toBe(false);
     }

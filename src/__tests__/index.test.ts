@@ -385,6 +385,10 @@ describe("Tool Definitions", () => {
     { name: "list_configuration_statuses", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
     { name: "list_manufacturers", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
     { name: "list_models", requiredFields: [] as string[], properties: ["manufacturer_id", "name", "page_size", "page_number"] },
+    { name: "check_model", requiredFields: ["manufacturer_id", "name"], properties: ["manufacturer_id", "name"] },
+    { name: "create_model", requiredFields: ["manufacturer_id", "name"], properties: ["manufacturer_id", "name"] },
+    { name: "check_manufacturer", requiredFields: ["name"], properties: ["name"] },
+    { name: "create_manufacturer", requiredFields: ["name"], properties: ["name"] },
     { name: "search_user_metrics", requiredFields: [] as string[], properties: ["user_id", "organization_id", "resource_type", "start_date", "end_date", "sort", "page_size", "page_number"] },
     { name: "itglue_health_check", requiredFields: [] as string[], properties: [] as string[] },
   ];
@@ -400,8 +404,8 @@ describe("Tool Definitions", () => {
     });
   });
 
-  it("should have 49 tools total", () => {
-    expect(tools.length).toBe(49);
+  it("should have 53 tools total", () => {
+    expect(tools.length).toBe(53);
   });
 });
 
@@ -1136,7 +1140,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(51);
+    expect(tools.length).toBe(55);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1697,7 +1701,7 @@ describe("Locations tools (round-trip)", () => {
   it("exposes every tool", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(51);
+    expect(tools.length).toBe(55);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {

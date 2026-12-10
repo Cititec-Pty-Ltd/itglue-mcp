@@ -145,6 +145,10 @@ Any other value is refused before a request is sent. `psa_integration_type` on i
 - **list_configuration_statuses** - Configuration statuses as id and name, optionally by `name`
 - **list_manufacturers** - Manufacturers as id and name, optionally by `name`: the `manufacturer_id` for creates and updates
 - **list_models** - Models as id, name and manufacturer_id, optionally for one `manufacturer_id` and by part of the `name` (matched by the server, since IT Glue has no model name filter): the `model_id` for creates and updates
+- **check_model** - Read-only: would `create_model` create this model? Takes the same `manufacturer_id` and `name`; returns `canCreate`, and the existing model (same name under that manufacturer, case-insensitive) or a missing manufacturer when it would not
+- **create_model** - Create a model under a manufacturer (`POST /manufacturers/:id/relationships/models`; requires `manufacturer_id` and `name`), so configurations can be given its `model_id`. Runs the `check_model` check first: a model with the same name (case-insensitive, extra spaces ignored) is returned with `created: false` and nothing is created. Returns `{ created, data: { id, name, manufacturer_id } }`
+- **check_manufacturer** - Read-only: would `create_manufacturer` create this manufacturer? Returns `canCreate`, and the existing manufacturer with the same name when it would not
+- **create_manufacturer** - Create a manufacturer (`POST /manufacturers`; requires `name`). A manufacturer with the same name (case-insensitive) is returned with `created: false` and nothing is created. Returns `{ created, data: { id, name } }`
 
 ### Locations (Addresses/Sites)
 
