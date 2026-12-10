@@ -381,6 +381,10 @@ describe("Tool Definitions", () => {
     { name: "search_domains", requiredFields: [] as string[], properties: ["organization_id", "page_size", "page_number", "sort"] },
     { name: "list_configuration_interfaces", requiredFields: ["configuration_id"], properties: ["configuration_id", "ip_address"] },
     { name: "search_expirations", requiredFields: [] as string[], properties: ["organization_id", "resource_type_name", "page_size", "page_number", "sort"] },
+    { name: "list_configuration_types", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
+    { name: "list_configuration_statuses", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
+    { name: "list_manufacturers", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
+    { name: "list_models", requiredFields: [] as string[], properties: ["manufacturer_id", "name", "page_size", "page_number"] },
     { name: "search_user_metrics", requiredFields: [] as string[], properties: ["user_id", "organization_id", "resource_type", "start_date", "end_date", "sort", "page_size", "page_number"] },
     { name: "itglue_health_check", requiredFields: [] as string[], properties: [] as string[] },
   ];
@@ -396,8 +400,8 @@ describe("Tool Definitions", () => {
     });
   });
 
-  it("should have 45 tools total", () => {
-    expect(tools.length).toBe(45);
+  it("should have 49 tools total", () => {
+    expect(tools.length).toBe(49);
   });
 });
 
@@ -1132,7 +1136,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(47);
+    expect(tools.length).toBe(51);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1690,10 +1694,10 @@ describe("Locations tools (round-trip)", () => {
     );
   });
 
-  it("exposes 32 tools total", async () => {
+  it("exposes every tool", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(47);
+    expect(tools.length).toBe(51);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {

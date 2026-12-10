@@ -141,6 +141,10 @@ Any other value is refused before a request is sent. `psa_integration_type` on i
 - **unarchive_configuration** - Restore a previously archived configuration so it appears in normal views again
 - **update_configuration** - Update chosen fields on a configuration (name, hostname, IP and MAC address, serial number, asset tag, notes, warranty and purchase dates, type, status, location, contact, manufacturer, model, operating system). Only the fields you supply are sent; the result lists any field IT Glue did not apply. Fields synced from a PSA/RMM integration may be put back by the next sync
 - **create_configuration** - Create a configuration in an organization (requires `organization_id`, `configuration_type_id` and `name`; the same optional fields as `update_configuration`). If `serial_number` is given and the organization already has a configuration with that serial, nothing is created and the existing record is named. Devices an RMM or PSA syncs into IT Glue should be created there instead
+- **list_configuration_types** - Configuration types as id and name, optionally by `name`: the `configuration_type_id` for searches and creates, without reading configurations
+- **list_configuration_statuses** - Configuration statuses as id and name, optionally by `name`
+- **list_manufacturers** - Manufacturers as id and name, optionally by `name`: the `manufacturer_id` for creates and updates
+- **list_models** - Models as id, name and manufacturer_id, optionally for one `manufacturer_id` and by part of the `name` (matched by the server, since IT Glue has no model name filter): the `model_id` for creates and updates
 
 ### Locations (Addresses/Sites)
 
