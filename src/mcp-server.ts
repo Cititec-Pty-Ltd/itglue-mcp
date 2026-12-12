@@ -2227,7 +2227,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           note = nameFallbackNote("organizations", orgName, fallback.capped);
         }
 
-        const text = [note, JSON.stringify(result, null, 2)].filter(Boolean).join("\n\n");
+        const text = [note, JSON.stringify(result)].filter(Boolean).join("\n\n");
         return {
           content: [{ type: "text", text }],
         };
@@ -2245,7 +2245,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(org, null, 2),
+              text: JSON.stringify(org),
             },
           ],
         };
@@ -2280,7 +2280,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 content: [
                   {
                     type: "text",
-                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })), null, 2)}`,
+                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })))}`,
                   },
                 ],
               };
@@ -2306,7 +2306,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const result = await client.request("/configurations", params);
         const configText = [
           unscopedSearchNoteFor("configurations", filter, result.meta),
-          JSON.stringify(result, null, 2),
+          JSON.stringify(result),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2327,7 +2327,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(config, null, 2),
+              text: JSON.stringify(config),
             },
           ],
         };
@@ -2361,7 +2361,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 content: [
                   {
                     type: "text",
-                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })), null, 2)}`,
+                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })))}`,
                   },
                 ],
               };
@@ -2386,7 +2386,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const result = await client.request("/locations", params);
         const locText = [
           unscopedSearchNoteFor("locations", filter, result.meta),
-          JSON.stringify(result, null, 2),
+          JSON.stringify(result),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2407,7 +2407,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(location, null, 2),
+              text: JSON.stringify(location),
             },
           ],
         };
@@ -2438,7 +2438,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           { data: { type: "locations", attributes } }
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(newLocation, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(newLocation) }],
         };
       }
 
@@ -2470,7 +2470,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           { data: { type: "locations", attributes } }
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(updatedLocation, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(updatedLocation) }],
         };
       }
 
@@ -2503,7 +2503,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 content: [
                   {
                     type: "text",
-                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })), null, 2)}`,
+                    text: `Multiple organizations match "${orgSearch}". Please re-run with a specific organization_id:\n\n${JSON.stringify(orgs.map((o) => ({ id: o.id, name: o.name })))}`,
                   },
                 ],
               };
@@ -2533,7 +2533,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
         const pwText = [
           unscopedSearchNoteFor("passwords", filter, result.meta),
-          JSON.stringify(redacted, null, 2),
+          JSON.stringify(redacted),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2557,7 +2557,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(password, null, 2),
+              text: JSON.stringify(password),
             },
           ],
         };
@@ -2705,7 +2705,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           // document, which can balloon the response past the client's limit
           // (issue #55). Bodies stay available via get_document.
           const trimmed = { ...result, data: stripDocumentBodies(result.data) };
-          const text = [documentBodyOmittedNote(), nameNote, note, JSON.stringify(trimmed, null, 2)]
+          const text = [documentBodyOmittedNote(), nameNote, note, JSON.stringify(trimmed)]
             .filter(Boolean)
             .join("\n\n");
           return {
@@ -2763,7 +2763,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           ? ""
           : "\nThe body isn't embedded in this record; call list_document_sections to read it.";
         const text =
-          `Retrieved document "${docName}".${sectionsHint}\n\n` + JSON.stringify(payload, null, 2);
+          `Retrieved document "${docName}".${sectionsHint}\n\n` + JSON.stringify(payload);
 
         // MCP Apps: attach the normalized card payload the ui:// document
         // card renders from. Best-effort — a null card just means no UI
@@ -2805,7 +2805,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           );
           if (apiKeyResult) {
             return {
-              content: [{ type: "text", text: JSON.stringify(apiKeyResult, null, 2) }],
+              content: [{ type: "text", text: JSON.stringify(apiKeyResult) }],
             };
           }
         }
@@ -2826,7 +2826,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             params
           );
           return {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(result) }],
           };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -2958,7 +2958,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 content: [
                   {
                     type: "text",
-                    text: `Note: the sibling document you referenced lives at the organization root, so the new document was also created at the root.\n\n${JSON.stringify(newDoc, null, 2)}`,
+                    text: `Note: the sibling document you referenced lives at the organization root, so the new document was also created at the root.\n\n${JSON.stringify(newDoc)}`,
                   },
                 ],
               };
@@ -2973,7 +2973,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           document_folder_id: folderId,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(newDoc, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(newDoc) }],
         };
       }
 
@@ -3004,7 +3004,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           },
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(updatedDoc, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(updatedDoc) }],
         };
       }
 
@@ -3039,7 +3039,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           {}
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result) }],
         };
       }
 
@@ -3079,7 +3079,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           }
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(newSection, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(newSection) }],
         };
       }
 
@@ -3102,7 +3102,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           }
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(updatedSection, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(updatedSection) }],
         };
       }
 
@@ -3159,7 +3159,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           }
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(attachment, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(attachment) }],
         };
       }
 
@@ -3185,7 +3185,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           `/${args.resource_type}/${args.resource_id}/relationships/attachments`
         );
         return {
-          content: [{ type: "text", text: JSON.stringify(attachments, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(attachments) }],
         };
       }
 
@@ -3199,7 +3199,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         // Publish uses PATCH — POST returns 404
         const published = await client.patch(`/documents/${args.document_id}/publish`);
         return {
-          content: [{ type: "text", text: JSON.stringify(published, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(published) }],
         };
       }
 
@@ -3222,7 +3222,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           },
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result) }],
         };
       }
 
@@ -3245,7 +3245,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           },
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result) }],
         };
       }
 
@@ -3262,7 +3262,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
@@ -3296,7 +3296,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
@@ -3351,7 +3351,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
