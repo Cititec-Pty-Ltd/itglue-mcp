@@ -11,7 +11,7 @@ in this fork.
 | Kind of change | Branch from | Goes to |
 |----------------|-------------|---------|
 | Fix or improvement that is useful to everyone | Wyre's current `main` (`upstream/main`) | A PR to `WYRE-AI/itglue-mcp`, **and** the same branch merged into our `main` |
-| Cititec-only: package name (`@cititec-pty-ltd/...`), `.npmrc`, release workflow, this file | Our `main` | Our `main` only - never in a PR to Wyre |
+| Cititec-only: package name (`@cititec-pty-ltd/...`), `.npmrc`, release workflow, `.claude/CLAUDE.md`, this file | Our `main` | Our `main` only - never in a PR to Wyre |
 
 Never open a PR to Wyre from our `main`: it carries the Cititec-only changes, and Wyre would have
 to reject it.
