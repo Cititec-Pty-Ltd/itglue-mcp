@@ -233,9 +233,9 @@ describe("flexible asset tools", () => {
     const result = await client.callTool({ name: "list_flexible_asset_fields", arguments: { flexible_asset_type_id: 77 } });
     expect(call(0).url).toContain("/flexible_asset_types/77/relationships/flexible_asset_fields");
     const out = text(result);
-    expect(out).toContain('"name_key": "wan-ip"');
-    expect(out).toContain('"tag_type": "Configurations"');
-    expect(out.indexOf('"name_key": "name"')).toBeLessThan(out.indexOf('"name_key": "isp"'));
+    expect(out).toContain('"name_key":"wan-ip"');
+    expect(out).toContain('"tag_type":"Configurations"');
+    expect(out.indexOf('"name_key":"name"')).toBeLessThan(out.indexOf('"name_key":"isp"'));
   });
 
   it("get_flexible_asset keeps the real trait keys and redacts passwords", async () => {
@@ -246,7 +246,7 @@ describe("flexible asset tools", () => {
     const result = await client.callTool({ name: "get_flexible_asset", arguments: { id: 900 } });
     expect(call(0).url).toBe("https://api.itglue.com/flexible_assets/900");
     const out = text(result);
-    expect(out).toContain('"wan-ip": "203.0.113.10"');
+    expect(out).toContain('"wan-ip":"203.0.113.10"');
     expect(out).not.toContain("wanIp");
     expect(out).not.toContain("secret");
     expect(out).toContain(REDACTED_PASSWORD);
@@ -290,7 +290,7 @@ describe("flexible asset tools", () => {
     const client = await connect();
     mockFetch.mockReturnValueOnce(respond(FIELD_RECORDS));
     const result = await client.callTool({ name: "list_flexible_asset_fields", arguments: { flexible_asset_type_id: 77 } });
-    expect(text(result)).toContain('"max_length": 255');
+    expect(text(result)).toContain('"max_length":255');
   });
 
   it("create_flexible_asset refuses a missing required field without writing", async () => {
@@ -352,7 +352,7 @@ describe("flexible asset tools", () => {
       .mockReturnValueOnce(respond(FIELD_RECORDS));
     const out = text(await client.callTool({ name: "get_flexible_asset", arguments: { id: 900 } }));
     expect(out).toContain('"stale_select_values"');
-    expect(out).toContain('"value": "Exmaple ISP"');
+    expect(out).toContain('"value":"Exmaple ISP"');
   });
 
   it("update_flexible_asset refuses a stale Select value before writing, and sends it when set", async () => {
@@ -383,7 +383,7 @@ describe("flexible asset tools", () => {
     const client = await connect();
     mockFetch.mockReturnValueOnce(respond(FIELD_RECORDS));
     const out = text(await client.callTool({ name: "list_flexible_asset_fields", arguments: { flexible_asset_type_id: 77 } }));
-    expect(out).toContain('"options": [');
+    expect(out).toContain('"options":[');
     expect(out).toContain('"Other ISP"');
   });
 
@@ -455,14 +455,14 @@ describe("flexible asset type and field reads", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(call(0).url).toBe("https://api.itglue.com/flexible_asset_types/77?include=flexible_asset_fields");
     const out = text(result);
-    expect(out).toContain('"name": "Internet / WAN"');
-    expect(out).toContain('"icon": "globe"');
-    expect(out).toContain('"enabled": true');
-    expect(out).toContain('"show_in_menu": false');
-    expect(out).toContain('"tag_type": "Configurations"');
-    expect(out).toContain('"max_length": 255');
+    expect(out).toContain('"name":"Internet / WAN"');
+    expect(out).toContain('"icon":"globe"');
+    expect(out).toContain('"enabled":true');
+    expect(out).toContain('"show_in_menu":false');
+    expect(out).toContain('"tag_type":"Configurations"');
+    expect(out).toContain('"max_length":255');
     expect(out).toContain('"Other ISP"');
-    expect(out.indexOf('"name_key": "name"')).toBeLessThan(out.indexOf('"name_key": "provider"'));
+    expect(out.indexOf('"name_key":"name"')).toBeLessThan(out.indexOf('"name_key":"provider"'));
   });
 
   it("get_flexible_asset_type reads the field list when the include is not honoured", async () => {
@@ -471,7 +471,7 @@ describe("flexible asset type and field reads", () => {
     mockFetch.mockReturnValueOnce(respond(withoutIncluded)).mockReturnValueOnce(respond(FIELD_RECORDS));
     const out = text(await client.callTool({ name: "get_flexible_asset_type", arguments: { id: 77 } }));
     expect(call(1).url).toContain("/flexible_asset_types/77/relationships/flexible_asset_fields");
-    expect(out).toContain('"name_key": "wan-ip"');
+    expect(out).toContain('"name_key":"wan-ip"');
   });
 
   it("get_flexible_asset_field reads one field with its options and settings", async () => {
@@ -495,8 +495,8 @@ describe("flexible asset type and field reads", () => {
       respond({ data: { id: "2", type: "flexible-asset-fields", attributes: { name: "ISP", "name-key": "isp", kind: "Text" } } })
     );
     const out = text(await client.callTool({ name: "get_flexible_asset_field", arguments: { id: 2 } }));
-    expect(out).toContain('"max_length": 255');
-    expect(out).toContain('"options": null');
+    expect(out).toContain('"max_length":255');
+    expect(out).toContain('"options":null');
   });
 
   it.each(["get_flexible_asset_type", "get_flexible_asset_field"])(

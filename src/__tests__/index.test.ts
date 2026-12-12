@@ -2465,8 +2465,8 @@ describe("Core tools (round-trip)", () => {
         expect(text).toContain("Acme Corp 3");
         expect(text).not.toContain("Acme Corp 1");
         expect(text).not.toContain("Acme Corp 2");
-        expect(text).toContain('"totalCount": 3');
-        expect(text).toContain('"currentPage": 2');
+        expect(text).toContain('"totalCount":3');
+        expect(text).toContain('"currentPage":2');
       });
 
       it("flags a capped fallback listing when more pages exist beyond the cap", async () => {
@@ -3675,7 +3675,7 @@ describe("Document folder access (API-key-first, round-trip)", () => {
       expect(text).toContain("includes documents inside folders");
       expect(text).not.toContain("ROOT-LEVEL");
       // Folder membership is surfaced on each returned document.
-      expect(text).toContain('"documentFolderId": 42');
+      expect(text).toContain('"documentFolderId":42');
     });
 
     it("filters by name client-side when IT Glue ignores filter[name] alongside the folder filter", async () => {
@@ -3764,9 +3764,9 @@ describe("Document folder access (API-key-first, round-trip)", () => {
       expect(text).toContain("Veeam B");
       expect(text).not.toContain("Veeam A");
       // Metadata is the fallback's (2 matches), not the vendor's unfiltered 3.
-      expect(text).toContain('"totalCount": 2');
-      expect(text).toContain('"totalPages": 2');
-      expect(text).toContain('"currentPage": 2');
+      expect(text).toContain('"totalCount":2');
+      expect(text).toContain('"totalPages":2');
+      expect(text).toContain('"currentPage":2');
     });
 
     it("never passes a non-matching document through when only page 1 happens to match", async () => {
@@ -3789,7 +3789,7 @@ describe("Document folder access (API-key-first, round-trip)", () => {
       const text = firstText(result);
       expect(text).toContain("client-side, case-insensitive");
       expect(text).not.toContain("Alpha");
-      expect(text).toContain('"totalCount": 1');
+      expect(text).toContain('"totalCount":1');
     });
 
     it("keeps IT Glue's own paging on later pages when page 1 honoured the exact match", async () => {
@@ -3843,7 +3843,7 @@ describe("Document folder access (API-key-first, round-trip)", () => {
       const text = firstText(result);
       // Metadata the model needs to list/locate documents is preserved.
       expect(text).toContain("Change Management SOP");
-      expect(text).toContain('"documentFolderId": 42');
+      expect(text).toContain('"documentFolderId":42');
       // The full body is NOT inlined — it belongs to get_document.
       expect(text).not.toContain("HEAVY_BODY_MARKER");
       expect(text).not.toContain('"content"');
