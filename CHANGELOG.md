@@ -40,6 +40,8 @@
 
 ### Changed
 
+- The untrusted-data notice on IT Glue results says "MSP technicians" instead of naming another company ("IT Simply staff"), which was wrong for anyone else running the server.
+
 - `get_document`: `organization_id` is now optional. Without it the document is read with IT Glue's `GET /documents/:id`, which returns the same fields as the nested route (name, `organizationId` and `organizationName`, folder, sections and published dates), so a caller that has only a document ID (for example from `publish_document` or `archive_document` arguments) can show what it is and whose it is. With `organization_id` the nested `/organizations/:organization_id/relationships/documents/:id` route is still used. Both IDs must be positive integers; anything else is refused before a request is sent.
 - `update_configuration`: the description now says that a configuration synced from an RMM/PSA (`syncActive: true` on `get_configuration`) accepts only `serial_number`, `asset_tag`, `notes`, `warranty_expires_at` and `purchased_at`; IT Glue refuses any other attribute of a synced resource with a 422 error (before, it said synced fields might be put back by the next sync).
 - Every write tool now has MCP annotations (`readOnlyHint: false`): `create_location`, `update_location`, `create_document`, `create_document_section`, `update_document_section` and `publish_document` had none. `destructiveHint` is now true for deletes, archives and overwrites (`archive_configuration`, `update_document_section`) and false for restores (`unarchive_document`).
