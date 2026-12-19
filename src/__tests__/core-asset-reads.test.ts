@@ -55,7 +55,7 @@ describe("core asset read tools", () => {
 
   it("are all read-only", async () => {
     const { tools } = await (await connect()).listTools();
-    for (const n of ["search_contacts", "get_contact", "search_domains", "list_configuration_interfaces", "search_expirations"]) {
+    for (const n of ["search_contacts", "get_contact", "search_domains", "get_domain", "list_configuration_interfaces", "search_expirations"]) {
       expect(tools.find((t) => t.name === n)?.annotations?.readOnlyHint, n).toBe(true);
     }
   });
@@ -105,6 +105,24 @@ describe("core asset read tools", () => {
     expect(url()).toContain("filter[organization-id]=10");
     expect(text(result)).toContain("example.com");
     expect(text(result)).toContain("2027-03-01");
+  });
+
+  it("get_domain reads one domain and refuses a bad id without a request", async () => {
+    const client = await connect();
+    mockFetch.mockReturnValueOnce(
+      respond({ data: { id: "7", type: "domains", attributes: { name: "example.com", "registrar-name": "Example Registrar" } } })
+    );
+    const ok = await client.callTool({ name: "get_domain", arguments: { id: 7 } });
+    expect(url()).toBe("https://api.itglue.com/domains/7");
+    expect(text(ok)).toContain("example.com");
+    expect(text(ok)).toContain("<itglue-data>");
+
+    mockFetch.mockReset();
+    for (const id of ["7/../9", 0, -1, 1.5]) {
+      const bad = await client.callTool({ name: "get_domain", arguments: { id } });
+      expect(isError(bad), String(id)).toBe(true);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("list_configuration_interfaces reads one configuration's interfaces in one request", async () => {

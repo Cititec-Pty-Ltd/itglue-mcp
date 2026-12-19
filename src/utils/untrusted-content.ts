@@ -157,6 +157,7 @@ export const UNTRUSTED_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   "search_contacts",
   "get_contact",
   "search_domains",
+  "get_domain",
   "list_configuration_interfaces",
   "search_expirations",
 ]);

@@ -379,6 +379,7 @@ describe("Tool Definitions", () => {
     { name: "search_contacts", requiredFields: [] as string[], properties: ["organization_id", "first_name", "last_name", "title", "primary_email", "contact_type_id", "important", "page_size", "page_number", "sort"] },
     { name: "get_contact", requiredFields: ["id"], properties: ["id"] },
     { name: "search_domains", requiredFields: [] as string[], properties: ["organization_id", "page_size", "page_number", "sort"] },
+    { name: "get_domain", requiredFields: ["id"], properties: ["id"] },
     { name: "list_configuration_interfaces", requiredFields: ["configuration_id"], properties: ["configuration_id", "ip_address"] },
     { name: "search_expirations", requiredFields: [] as string[], properties: ["organization_id", "resource_type_name", "page_size", "page_number", "sort"] },
     { name: "list_configuration_types", requiredFields: [] as string[], properties: ["name", "page_size", "page_number"] },
@@ -404,8 +405,8 @@ describe("Tool Definitions", () => {
     });
   });
 
-  it("should have 53 tools total", () => {
-    expect(tools.length).toBe(53);
+  it("should have 54 tools total", () => {
+    expect(tools.length).toBe(54);
   });
 });
 
@@ -1140,7 +1141,7 @@ describe("Unknown Tool Handling", () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.length).toBe(55);
+    expect(tools.length).toBe(56);
     // Every advertised tool must reach a real branch — not the Unknown-tool
     // default — so a rename in the ListTools block can't drift from the switch.
     for (const tool of tools) {
@@ -1701,7 +1702,7 @@ describe("Locations tools (round-trip)", () => {
   it("exposes every tool", async () => {
     const client = await connectLocationsClient();
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(55);
+    expect(tools.length).toBe(56);
   });
 
   it("search_locations queries /locations filtered by organization and city", async () => {

@@ -197,7 +197,8 @@ Any other value is refused before a request is sent. `psa_integration_type` on i
 
 - **search_contacts** - Search contacts (people), with every email and phone and its label
 - **get_contact** - One contact by ID
-- **search_domains** - Domains with registrar and expiry date (IT Glue has no single-domain lookup)
+- **search_domains** - Domains with registrar and expiry date
+- **get_domain** - One domain by ID (domains are read-only in IT Glue's API)
 - **list_configuration_interfaces** - A configuration's interfaces: name, IP, MAC, primary, notes
 - **search_expirations** - Expiry dates across records (for example domains), by organization and record type
 

@@ -3244,7 +3244,7 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
         name: "search_domains",
         description:
           "List domains in IT Glue, usually for one organization: domain name, registrar, expiry date " +
-          "(expires_on) and notes. IT Glue has no single-domain lookup; filter by organization instead.",
+          "(expires_on) and notes. For one domain by ID use get_domain. Domains are read-only in IT Glue's API.",
         annotations: { title: "Search domains", readOnlyHint: true, openWorldHint: true },
         inputSchema: {
           type: "object",
@@ -3255,6 +3255,19 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
             sort: { type: "string", description: "created_at or updated_at (prefix - for descending)" },
           },
           required: [],
+        },
+      },
+      {
+        name: "get_domain",
+        description:
+          "Get one IT Glue domain by ID: name, organization, registrar, expiry date (expires_on) and " +
+          "notes. Domain IDs come from search_domains. Domains are read-only in IT Glue's API: they " +
+          "can be added or changed only in the IT Glue web app or by CSV import.",
+        annotations: { title: "Get domain", readOnlyHint: true, openWorldHint: true },
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "number", description: "The domain ID" } },
+          required: ["id"],
         },
       },
       {
@@ -5032,12 +5045,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case "get_contact": {
+      case "get_contact":
+      case "get_domain": {
         const id = positiveInteger(args?.id);
         if (id === undefined) {
           return { content: [{ type: "text", text: "Error: id must be a positive integer" }], isError: true };
         }
-        const contact = await client.get(`/contacts/${id}`);
+        const contact = await client.get(`/${name === "get_domain" ? "domains" : "contacts"}/${id}`);
         return {
           content: [{ type: "text", text: JSON.stringify(contact) }],
         };
