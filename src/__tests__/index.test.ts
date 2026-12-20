@@ -2222,7 +2222,7 @@ describe("Password tools (round-trip)", () => {
 
     const result = await client.callTool({
       name: "get_password",
-      arguments: { id: "does-not-exist" },
+      arguments: { id: "999999" },
     });
 
     expect(isError(result)).toBe(true);
