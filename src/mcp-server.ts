@@ -3646,7 +3646,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
-        const org = await client.get(`/organizations/${args.id}`);
+        const getOrgIds = pathIds(args, ["id"] as const);
+        if ("bad" in getOrgIds) return badIdError(getOrgIds.bad);
+        const org = await client.get(`/organizations/${getOrgIds.ids.id}`);
         return {
           content: [
             {
@@ -3730,7 +3732,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
-        const config = await client.get(`/configurations/${args.id}`);
+        const getCfgIds = pathIds(args, ["id"] as const);
+        if ("bad" in getCfgIds) return badIdError(getCfgIds.bad);
+        const config = await client.get(`/configurations/${getCfgIds.ids.id}`);
         return {
           content: [
             {
@@ -3811,7 +3815,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
-        const location = await client.get(`/locations/${args.id}`);
+        const getLocIds = pathIds(args, ["id"] as const);
+        if ("bad" in getLocIds) return badIdError(getLocIds.bad);
+        const location = await client.get(`/locations/${getLocIds.ids.id}`);
         return {
           content: [
             {
@@ -3989,7 +3995,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           };
         }
         const showPassword = args?.show_password !== false;
-        const password = await client.get(`/passwords/${args.id}`, {
+        const pwIds = pathIds(args, ["id"] as const);
+        if ("bad" in pwIds) return badIdError(pwIds.bad);
+        const password = await client.get(`/passwords/${pwIds.ids.id}`, {
           show_password: showPassword,
         });
         return {
@@ -4010,6 +4018,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
+        const docsOrgIds = pathIds(args, ["organization_id"] as const);
+        if ("bad" in docsOrgIds) return badIdError(docsOrgIds.bad);
+        const docsOrgId = docsOrgIds.ids.organization_id;
 
         const docName = args?.name as string | undefined;
         const params: Record<string, unknown> = {};
@@ -4034,7 +4045,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             // Explicit folder scope — single request, result is complete for
             // that folder, no caveat needed.
             result = await client.request(
-              `/organizations/${args.organization_id}/relationships/documents`,
+              `/organizations/${docsOrgId}/relationships/documents`,
               params
             );
             note = null;
@@ -4043,7 +4054,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             // layered degradation down to the legacy root-only call.
             const attempted = await requestDocumentsWithFolderDefault(
               client,
-              args.organization_id as number | string,
+              docsOrgId,
               params
             );
             result = attempted.result;
@@ -4085,12 +4096,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               const probeParams = { ...params, page: { size: page.size, number: 1 } };
               const probe = args?.document_folder_id
                 ? await client.request<unknown>(
-                    `/organizations/${args.organization_id}/relationships/documents`,
+                    `/organizations/${docsOrgId}/relationships/documents`,
                     probeParams
                   )
                 : (await requestDocumentsWithFolderDefault(
                     client,
-                    args.organization_id as number | string,
+                    docsOrgId,
                     probeParams
                   )).result;
               decider = probe.data;
@@ -4108,7 +4119,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               (fallbackPage) =>
                 args?.document_folder_id
                   ? client.request<unknown>(
-                      `/organizations/${args.organization_id}/relationships/documents`,
+                      `/organizations/${docsOrgId}/relationships/documents`,
                       {
                         filter: { documentFolderId: args.document_folder_id },
                         ...(args?.sort ? { sort: args.sort } : {}),
@@ -4117,7 +4128,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                     )
                   : requestDocumentsWithFolderDefault(
                       client,
-                      args.organization_id as number | string,
+                      docsOrgId,
                       { ...(args?.sort ? { sort: args.sort } : {}), page: fallbackPage }
                     ).then((attempted) => {
                       fallbackAttempts.push(attempted.attempt);
@@ -4156,7 +4167,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             return {
               content: [{
                 type: "text",
-                text: `No documents found for organization ${args.organization_id}. The organization may not have the IT Glue Documents module enabled, or may not have any documents yet. Consider using search_flexible_assets instead, which stores documentation as structured data.`,
+                text: `No documents found for organization ${docsOrgId}. The organization may not have the IT Glue Documents module enabled, or may not have any documents yet. Consider using search_flexible_assets instead, which stores documentation as structured data.`,
               }],
               isError: true,
             };
@@ -4215,6 +4226,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
+        const foldersOrgIds = pathIds(args, ["organization_id"] as const);
+        if ("bad" in foldersOrgIds) return badIdError(foldersOrgIds.bad);
+        const foldersOrgId = foldersOrgIds.ids.organization_id;
         const params: Record<string, unknown> = {};
         const filter: Record<string, unknown> = {};
         if (args?.name) filter.name = args.name;
@@ -4231,7 +4245,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           const apiKeyClient = createClient({ ...effectiveCredentials, jwt: undefined });
           const apiKeyResult = await listDocumentFoldersViaApiKey(
             apiKeyClient,
-            args.organization_id as number | string,
+            foldersOrgId,
             params
           );
           if (apiKeyResult) {
@@ -4253,7 +4267,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         try {
           const result = await jwtClient.request(
-            `/organizations/${args.organization_id}/relationships/document_folders`,
+            `/organizations/${foldersOrgId}/relationships/document_folders`,
             params
           );
           return {
@@ -4477,8 +4491,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
+        const sectionDocIds = pathIds(args, ["document_id"] as const);
+        if ("bad" in sectionDocIds) return badIdError(sectionDocIds.bad);
         const result = await client.request(
-          `/documents/${args.document_id}/relationships/sections`,
+          `/documents/${sectionDocIds.ids.document_id}/relationships/sections`,
           {}
         );
         return {
@@ -4640,8 +4656,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             isError: true,
           };
         }
+        const listAttachIds = pathIds(args, ["resource_id"] as const);
+        if ("bad" in listAttachIds) return badIdError(listAttachIds.bad);
         const attachments = await client.get(
-          `/${args.resource_type}/${args.resource_id}/relationships/attachments`
+          `/${args.resource_type}/${listAttachIds.ids.resource_id}/relationships/attachments`
         );
         return {
           content: [{ type: "text", text: JSON.stringify(attachments) }],
