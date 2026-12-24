@@ -22,7 +22,6 @@ test
 docs
 README.md
 CHANGELOG.md
-LICENSE
 *.md
 jest.config.js
 vitest.config.ts
