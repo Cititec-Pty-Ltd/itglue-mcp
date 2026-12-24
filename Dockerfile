@@ -21,6 +21,9 @@ LABEL io.modelcontextprotocol.server.name="io.github.WYRE-AI/itglue-mcp"
 
 WORKDIR /app
 
+# Apache-2.0 asks that anyone who gets the image also gets the licence.
+COPY LICENSE ./
+
 ENV NODE_ENV=production
 
 # Create non-root user
