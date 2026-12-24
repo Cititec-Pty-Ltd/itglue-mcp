@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# Read-only token: the jobs read the code and install packages, nothing more.
+# A job that needs more sets its own permissions.
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
