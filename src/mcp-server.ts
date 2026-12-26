@@ -1095,13 +1095,15 @@ export async function createDocumentWithContent(
         },
       });
     } catch (err) {
-      // The document already exists. Say so, with its ID, so the caller adds
-      // the content instead of creating a duplicate document.
+      // The document already exists. Say so, with its ID, so the caller does not
+      // create a duplicate document. The section may exist too (for example after
+      // a timeout), so the caller checks before adding the content again.
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(
         `Document ${docId} was created, but adding its content failed: ${msg} ` +
-          `Do not create the document again: add the content with create_document_section ` +
-          `(document_id ${docId}, section_type text).`,
+          `Do not create the document again. The content may still have been saved: check with ` +
+          `list_document_sections (document_id ${docId}) first, and only if it is missing add it with ` +
+          `create_document_section (document_id ${docId}, section_type text).`,
         { cause: err }
       );
     }
@@ -2468,7 +2470,7 @@ export function createMcpServer(credentialOverrides?: GatewayCredentials): Serve
       },
       {
         name: "create_document",
-        description: "Create a new document in IT Glue for an organization. If neither document_folder_id nor skip_folder_prompt is supplied, the user is prompted to pick a folder. Folder enumeration for the name-based picker tries the API key first (works on tenants where IT Glue exposes the Document Folders resource), then a configured JWT; if neither can list folders, the prompt accepts a folder URL, a sibling-document URL, or a numeric folder ID. Pass skip_folder_prompt=true to always create at the organization root without prompting. When the call may run without a person to answer the prompt (for example an approval-gated write), pass document_folder_id, or skip_folder_prompt=true for the root, so the request states where the document goes. If the document is created but adding its content fails, the result says so and gives the new document's ID: do not create it again.",
+        description: "Create a new document in IT Glue for an organization. If neither document_folder_id nor skip_folder_prompt is supplied, the user is prompted to pick a folder. Folder enumeration for the name-based picker tries the API key first (works on tenants where IT Glue exposes the Document Folders resource), then a configured JWT; if neither can list folders, the prompt accepts a folder URL, a sibling-document URL, or a numeric folder ID. Pass skip_folder_prompt=true to always create at the organization root without prompting. When the call may run without a person to answer the prompt (for example an approval-gated write), pass document_folder_id, or skip_folder_prompt=true for the root, so the request states where the document goes. If the document is created but adding its content fails, the result says so and gives the new document's ID: do not create it again, and check list_document_sections before adding the content, because it may have been saved.",
         annotations: {
           title: "Create document",
           readOnlyHint: false,

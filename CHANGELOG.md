@@ -55,6 +55,7 @@
 
 ### Fixed
 
+- **`create_document`: check before adding the content again.** When the document is created but adding its content fails, the content may still have been saved (for example after a timeout). The error now says to check `list_document_sections` first, and to add the content only if it is missing.
 - Rate-limit retry: the "asked us to slow down" log line shows the call without record IDs, and a failure to release the unread response is logged instead of ignored.
 - **`get_document`: the document card showed no sections.** The card read each entry of the document's embedded `content` array as if its HTML were at `entry.content`, but IT Glue nests it at `entry.resource.content` (`{ resource_type, resource: { content }, sort }`), so every entry was dropped. Because `content` was an array, the sections endpoint was not tried either, and the card came back with `sections: []`. The card now reads the sections already on the document, from `content` or from an embedded JSON:API `sections` list (`{ type, attributes: { content, "rendered-content", "resource-type", sort } }`), in `sort` order, and only fetches `/documents/:id/relationships/sections` when neither list is present. Headings are still flagged and every other section type is shown as text. The text preview now decodes HTML entities once only (`&amp;lt;` stays the text `&lt;`) and leaves out `<script>` and `<style>` contents.
 
