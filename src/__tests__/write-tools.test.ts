@@ -389,6 +389,7 @@ describe("create_document when adding the content fails", () => {
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("Document 555 was created");
     expect(text(result)).toContain("Do not create the document again");
+    expect(text(result)).toMatch(/check with list_document_sections \(document_id 555\) first, and only if it is missing/);
     expect(text(result)).toContain("HTTP 429");
     expect(result.structuredContent).toMatchObject({ error_type: "rate_limited", retry_after_seconds: 5 });
   });
