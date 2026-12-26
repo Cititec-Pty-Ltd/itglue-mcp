@@ -3,6 +3,9 @@ const logger = {
   warn: (message: string, context: Record<string, unknown>): void => {
     console.error(`[WARN] ${message} ${JSON.stringify(context)}`);
   },
+  debug: (message: string, context: Record<string, unknown>): void => {
+    console.error(`[DEBUG] ${message} ${JSON.stringify(context)}`);
+  },
 };
 
 /**
@@ -73,6 +76,26 @@ export function retryDelayMs(attempt: number, retryAfterMs: number | undefined):
   return retryAfterMs;
 }
 
+/** Path segments that are fixed parts of the API, safe to log as they are. */
+const STATIC_PATH_SEGMENTS = new Set([
+  "relationships", "attachments", "configurations", "configuration_interfaces",
+  "configuration_statuses", "configuration_types", "contacts", "document_folders", "documents",
+  "sections", "publish", "domains", "expirations", "flexible_asset_fields", "flexible_asset_types",
+  "flexible_assets", "locations", "manufacturers", "models", "organization_types", "organizations",
+  "passwords", "user_metrics",
+]);
+
+/**
+ * A request label ("GET /path") for logging: any query string is dropped and every segment that is
+ * not a known fixed one (a record ID) becomes '{param}', so identifiers do not reach the logs.
+ * A new endpoint missing from the list above is only logged less precisely.
+ */
+export function routeTemplate(label: string): string {
+  return (label.split(/[?#]/, 1)[0] ?? "").replace(/\/([^/\s]+)/g, (whole, segment: string) =>
+    STATIC_PATH_SEGMENTS.has(segment) ? whole : "/{param}"
+  );
+}
+
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Methods that may be replayed: they cannot create or change anything. */
@@ -98,8 +121,15 @@ export async function fetchWithRateLimitRetry(
     if (!retryable) return res;
     const delay = retryDelayMs(attempt, retryAfterMs);
     if (delay === undefined) return res;
-    logger.warn('IT Glue asked us to slow down; retrying', { status: res.status, path: label, delayMs: delay });
-    await res.body?.cancel().catch(() => undefined);
+    logger.warn('IT Glue asked us to slow down; retrying', { status: res.status, path: routeTemplate(label), delayMs: delay });
+    // Releasing the unread body is best-effort: a failure must not stop the
+    // retry, but it is recorded (status and error name only, never the body).
+    await res.body?.cancel().catch((error: unknown) => {
+      logger.debug("Could not cancel the rate-limited response body; retrying anyway", {
+        status: res.status,
+        error: error instanceof Error ? error.name : typeof error,
+      });
+    });
     await sleep(delay);
     res = await fetch(url, makeInit());
   }
