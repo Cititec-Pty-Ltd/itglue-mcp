@@ -18,6 +18,7 @@
  * any operator's brand.
  */
 import { App } from "@modelcontextprotocol/ext-apps";
+import { documentCardFromResult } from "../src/utils/document-card-result.js";
 
 interface Brand {
   name?: string;
@@ -151,27 +152,21 @@ function render(doc: DocumentCard): void {
   root.replaceChildren(el("div", "card", el("div", "card__bar"), body));
 }
 
-// itglue-mcp returns the document JSON directly and attaches the normalized
-// card to get_document results as _card.
-function extractCard(obj: unknown): DocumentCard | null {
-  const card = (obj as { _card?: DocumentCard })?._card;
-  return card && typeof card.id === "string" && typeof card.name === "string"
-    ? card
-    : null;
+/** Shown instead of the loading text when the result carries no card. */
+function renderUnavailable(): void {
+  const root = document.getElementById("root")!;
+  root.replaceChildren(
+    el("p", "loading", "This document can't be shown as a card. The answer in the chat still has what was found."),
+  );
 }
 
 applyBrand();
 
 // Must be set before connect() so the initial tool-result isn't missed.
-app.ontoolresult = (result: { content?: Array<{ type: string; text?: string }> }) => {
-  const payload = (result.content ?? []).find((c) => c.type === "text");
-  if (!payload?.text) return;
-  try {
-    const card = extractCard(JSON.parse(payload.text));
-    if (card) render(card);
-  } catch {
-    /* ignore malformed payloads */
-  }
+app.ontoolresult = (result: unknown) => {
+  const card = documentCardFromResult<DocumentCard>(result);
+  if (card) render(card);
+  else renderUnavailable();
 };
 
 app.connect();

@@ -23,6 +23,7 @@ import {
   DOCUMENT_CARD_RESOURCE_URI,
   MCP_APP_RESOURCE_MIME,
 } from "../card.builder.js";
+import { documentCardFromResult } from "../utils/document-card-result.js";
 import { DOCUMENT_CARD_HTML } from "../generated/document-card-html.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -504,6 +505,8 @@ describe("MCP Apps document card", () => {
         folder: "#12",
         sections: [{ text: "Badge in at the rear entrance." }],
       });
+      // What the card UI does with this exact result.
+      expect(documentCardFromResult(result)).toEqual(structured._card);
     });
 
     it("fills the card from the document's own content and sections (no refetch)", async () => {
